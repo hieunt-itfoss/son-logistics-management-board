@@ -2,6 +2,7 @@
 import { Hono } from 'hono';
 import type { Env, AppVariables } from '../types';
 import { layout } from '../utils/layout';
+import { hasPermission } from '../middleware/auth';
 import { badge, btnDanger, btnPrimary, card, formField, input, kpiCard, pageHeader, searchSelect, type ComboboxOption } from '../utils/ui';
 import { ccyLines, chip, dueCell, esc, makeLinks, payCell, scriptJson } from '../utils/html';
 import { fmtDay, todayStr } from '../utils/dates';
@@ -394,7 +395,7 @@ loHangFormRoutes.get('/:id', async (c) => {
     ${infoRow('Người tạo', esc(staff.get(slip.nguoi_tao) || '—'))}
     ${infoRow('Người thu', esc(staff.get(slip.nguoi_thu) || '—'))}
     ${slip.ly_do_thieu ? infoRow('Ghi chú', esc(slip.ly_do_thieu)) : ''}
-    ${slip.anh_goc_id ? infoRow('Bản gốc', `<a href="/nhap-ai/anh/${encodeURIComponent(slip.anh_goc_id)}" target="_blank" class="htql-link">Xem ảnh / file gốc</a>`) : ''}
+    ${slip.anh_goc_id && hasPermission(user.role, 'nhap-ai') ? infoRow('Bản gốc', `<a href="/nhap-ai/anh/${encodeURIComponent(slip.anh_goc_id)}" target="_blank" class="htql-link">Xem ảnh / file gốc</a>`) : ''}
   </div>`;
 
   const luuKho = slip.so_kien - slip.da_tra_hang;
@@ -406,7 +407,7 @@ loHangFormRoutes.get('/:id', async (c) => {
       actions: `<div class="flex flex-wrap gap-2 items-center">
         ${lot.tuyenTen ? badge(esc(lot.tuyenTen), 'primary') : ''}
         ${isMoney ? badge('Phiếu thu tiền', 'neutral') : slip.chuyen_xe_id ? badge(esc(slip.chuyen_xe_id), 'neutral') : badge('Chờ xếp xe', 'warning')}
-        ${perms.canEdit ? `<a href="/thu-chi/thu/create?khach=${encodeURIComponent(slip.khach_hang_id)}" class="btn text-sm">+ Phiếu thu</a>` : ''}
+        ${perms.canEdit && hasPermission(user.role, 'thu-chi') ? `<a href="/thu-chi/thu/create?khach=${encodeURIComponent(slip.khach_hang_id)}" class="btn text-sm">+ Phiếu thu</a>` : ''}
       </div>`,
     })}
     <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-4">

@@ -41,7 +41,7 @@ async function renderForm(c: AppContext, editId: string) {
   const prefillChi = c.req.query('phieu_chi') || '';
   const recovery = recoverables.find((r) => r.id === prefillChi);
   const blank: RowState = {
-    dau_muc: transport[0] || names[0] || DAU_MUC_KHAC,
+    dau_muc: '',
     loai_tien: 'vantai',
     kieu_qt: 'trahet',
     lo_ids: [],
@@ -54,7 +54,7 @@ async function renderForm(c: AppContext, editId: string) {
   let first: RowState = blank;
   if (existing) {
     first = {
-      dau_muc: String(existing.dau_muc || blank.dau_muc),
+      dau_muc: String(existing.dau_muc || ''),
       loai_tien: String(existing.loai_tien || 'vantai'),
       kieu_qt: existing.phieu_chi_id ? 'thuhoi' : String(existing.kieu_qt || 'trahet'),
       lo_ids: parseIds(String(existing.lo_ids || '[]')),
@@ -114,7 +114,7 @@ async function renderForm(c: AppContext, editId: string) {
     <script>
     (function () {
       var EDIT_ID = ${scriptJson(editId)};
-      var DM_OPTS = ${scriptJson(names.map((n) => ({ value: n, label: n })))};
+      var DM_OPTS = ${scriptJson([{ value: '', label: '— Theo phiếu đã chọn —' }, ...names.map((n) => ({ value: n, label: n }))])};
       var TRANSPORT = ${scriptJson(transport)};
       var DM_TIEN_HANG = ${scriptJson(DAU_MUC_TIEN_HANG)};
       var RECOVERABLES = ${scriptJson(recoverables.filter((r) => r.conLai > 0 || r.id === first.phieu_chi_id))};
@@ -193,7 +193,7 @@ async function renderForm(c: AppContext, editId: string) {
         var selectors = '<div class="grid grid-cols-1 sm:grid-cols-3 gap-2">'
           + combo(row, 'kieu_qt', 'Kiểu thu', KIEU_OPTS)
           + (isRecovery ? '' : combo(row, 'loai_tien', 'Loại', LOAI_OPTS))
-          + combo(row, 'dau_muc', 'Đầu mục', DM_OPTS) + '</div>';
+          + combo(row, 'dau_muc', 'Đầu mục', row.kieu_qt === 'trahet' ? DM_OPTS : DM_OPTS.slice(1)) + '</div>';
         var middle = '';
         if (isRecovery) {
           middle = combo(row, 'phieu_chi_id', 'Khoản phải thu về (từ phiếu chi)', RECOVERABLES.map(function (r) {
@@ -223,7 +223,11 @@ async function renderForm(c: AppContext, editId: string) {
         var summary = box.querySelector('[data-summary="' + row.key + '"]');
         var diff = box.querySelector('[data-diff="' + row.key + '"]');
         var currency = chosen.length ? tteOf(chosen[0], row.loai_tien) : row.tien_te;
-        if (summary) summary.textContent = 'Đã chọn ' + chosen.length + ' phiếu · Tổng: ' + fmt(sum) + ' ' + currency;
+        var groups = chosen.map(function (l) { return l.dauMuc; }).filter(function (d, i, all) { return all.indexOf(d) === i; });
+        var booking = row.dau_muc || row.loai_tien !== 'vantai' || !chosen.length ? ''
+          : groups.length > 1 ? ' · Ghi thành ' + groups.length + ' phiếu thu theo đầu mục (' + groups.join(', ') + ')'
+          : ' · Đầu mục: ' + groups[0];
+        if (summary) summary.textContent = 'Đã chọn ' + chosen.length + ' phiếu · Tổng: ' + fmt(sum) + ' ' + currency + booking;
         if (!diff) return;
         var delta = chosen.length ? num(row.so_tien) + num(row.giam_tru) - sum : 0;
         diff.textContent = !chosen.length || Math.abs(delta) < 0.005 ? ''
@@ -281,7 +285,7 @@ async function renderForm(c: AppContext, editId: string) {
         if (field === 'loai_tien') {
           changed.lo_ids = [];
           changed.so_tien = '';
-          changed.dau_muc = t.value === 'tienhang' ? DM_TIEN_HANG : TRANSPORT[0] || changed.dau_muc;
+          changed.dau_muc = t.value === 'tienhang' ? DM_TIEN_HANG : '';
           changed.tien_te = t.value === 'tienhang' ? 'EUR' : 'PLN';
         } else if (field === 'dau_muc') {
           var keep = eligible({ loai_tien: changed.loai_tien, dau_muc: t.value, lo_ids: [] }).map(function (l) { return l.id; });
@@ -291,6 +295,7 @@ async function renderForm(c: AppContext, editId: string) {
           changed.lo_ids = [];
           changed.phieu_chi_id = '';
           changed.giam_tru = '';
+          if (t.value !== 'trahet' && !changed.dau_muc) changed.dau_muc = TRANSPORT[0] || '';
         } else if (field === 'phieu_chi_id') {
           var rec = RECOVERABLES.find(function (r) { return r.id === t.value; });
           if (rec) { changed.so_tien = rec.conLai; changed.tien_te = rec.tte; changed.dau_muc = rec.dauMuc; }
@@ -368,8 +373,11 @@ async function renderForm(c: AppContext, editId: string) {
         else { var err = await res.json().catch(function () { return {}; }); alert(err.error || 'Lỗi'); }
       });
 
-      render();
-      loadLots(true);
+      // The combobox helpers load after this inline script.
+      document.addEventListener('DOMContentLoaded', function () {
+        render();
+        loadLots(true);
+      });
     })();
     </script>`;
 
@@ -436,7 +444,39 @@ interface ReceiptBody {
   rows?: ReceiptInput[];
 }
 
-async function normalizeReceipts(db: D1Database, body: ReceiptBody) {
+/**
+ * A receipt left on "theo phiếu đã chọn" is split so each đầu mục gets the money
+ * of its own slips, filled in the listed order. Any excess stays with the last one.
+ */
+async function splitByDauMuc(db: D1Database, loIds: string[], tte: string, cash: number, disc: number, skip: string) {
+  const ledger = await loadLedger(db, skip);
+  const groups: { dauMuc: string; loIds: string[]; soTien: number; giamTru: number }[] = [];
+  for (const id of loIds) {
+    const lot = ledger.lotById.get(id);
+    if (!lot) continue;
+    const need = lot.tteVT === tte ? remainingOf(lot, 'vantai') : 0;
+    const usedCash = Math.min(cash, need);
+    const usedDisc = Math.min(disc, need - usedCash);
+    if (usedCash <= 0 && usedDisc <= 0) continue;
+    cash -= usedCash;
+    disc -= usedDisc;
+    let group = groups.find((g) => g.dauMuc === lot.dauMuc);
+    if (!group) groups.push((group = { dauMuc: lot.dauMuc, loIds: [], soTien: 0, giamTru: 0 }));
+    group.loIds.push(id);
+    group.soTien = Math.round((group.soTien + usedCash) * 100) / 100;
+    group.giamTru = Math.round((group.giamTru + usedDisc) * 100) / 100;
+  }
+  if (!groups.length) {
+    const first = ledger.lotById.get(loIds[0]);
+    groups.push({ dauMuc: first?.dauMuc || DAU_MUC_KHAC, loIds, soTien: 0, giamTru: 0 });
+  }
+  const last = groups[groups.length - 1];
+  last.soTien = Math.round((last.soTien + cash) * 100) / 100;
+  last.giamTru = Math.round((last.giamTru + disc) * 100) / 100;
+  return groups;
+}
+
+async function normalizeReceipts(db: D1Database, body: ReceiptBody, skip = '') {
   const khId = String(body.khach_hang_id || '').trim();
   const rows = Array.isArray(body.rows) ? body.rows : [];
   if (!rows.length) return { error: 'Phải có ít nhất 1 khoản' };
@@ -448,7 +488,6 @@ async function normalizeReceipts(db: D1Database, body: ReceiptBody) {
     const phieuChiId = row.kieu_qt === 'thuhoi' ? String(row.phieu_chi_id || '') : '';
     if (row.kieu_qt === 'thuhoi' && !phieuChiId) return { error: 'Chọn khoản phải thu về' };
     if (soTien <= 0 && giamTru <= 0) return { error: 'Số tiền phải > 0' };
-    if (!row.dau_muc) return { error: 'Chọn đầu mục' };
     if (!phieuChiId && !khId) return { error: 'Chọn khách hàng' };
 
     const loIds = row.kieu_qt === 'trahet' && Array.isArray(row.lo_ids) ? [...new Set(row.lo_ids.map(String))] : [];
@@ -460,18 +499,25 @@ async function normalizeReceipts(db: D1Database, body: ReceiptBody) {
         .first<{ n: number }>();
       if (Number(found?.n) !== loIds.length) return { error: 'Phiếu chọn không thuộc khách hàng này' };
     }
-    out.push({
+    const loaiTien = row.loai_tien === 'tienhang' ? 'tienhang' : 'vantai';
+    const dauMuc = String(row.dau_muc || '') || (loIds.length && loaiTien === 'tienhang' ? DAU_MUC_TIEN_HANG : '');
+    if (!dauMuc && !loIds.length) return { error: 'Chọn đầu mục' };
+    const base = {
       khId,
-      dauMuc: String(row.dau_muc),
       kieuQt: row.kieu_qt === 'ung' ? 'ung' : 'trahet',
-      loaiTien: row.loai_tien === 'tienhang' ? 'tienhang' : 'vantai',
-      loIds: JSON.stringify(loIds),
-      soTien,
-      giamTru: row.kieu_qt === 'trahet' ? giamTru : 0,
+      loaiTien,
       tienTe: String(row.tien_te || 'PLN'),
       hinhThuc: row.hinh_thuc === 'CK' ? 'CK' : 'TM',
       phieuChiId,
-    });
+    };
+    const discount = row.kieu_qt === 'trahet' ? giamTru : 0;
+    if (dauMuc) {
+      out.push({ ...base, dauMuc, loIds: JSON.stringify(loIds), soTien, giamTru: discount });
+      continue;
+    }
+    for (const g of await splitByDauMuc(db, loIds, base.tienTe, soTien, discount, skip)) {
+      out.push({ ...base, dauMuc: g.dauMuc, loIds: JSON.stringify(g.loIds), soTien: g.soTien, giamTru: g.giamTru });
+    }
   }
   return { rows: out };
 }
@@ -507,9 +553,9 @@ phieuThuRoutes.put('/api/phieu-thu/:id', async (c) => {
   const existing = await c.env.DB.prepare('SELECT id FROM phieu_thu WHERE id = ?').bind(id).first();
   if (!existing) return c.json({ error: 'Không tìm thấy phiếu thu' }, 404);
   const body = await c.req.json<ReceiptBody>();
-  const result = await normalizeReceipts(c.env.DB, body);
+  const result = await normalizeReceipts(c.env.DB, body, id);
   if (!result.rows) return c.json({ error: result.error }, 400);
-  const r = result.rows[0];
+  const [r, ...extra] = result.rows;
   await c.env.DB.prepare(
     `UPDATE phieu_thu SET ngay=?, gio=?, khach_hang_id=?, dau_muc=?, kieu_qt=?, loai_tien=?, lo_ids=?, so_tien=?,
        giam_tru=?, tien_te=?, hinh_thuc=?, ghi_chu=?, phieu_chi_id=? WHERE id=?`,
@@ -519,6 +565,19 @@ phieuThuRoutes.put('/api/phieu-thu/:id', async (c) => {
       r.soTien, r.giamTru, r.tienTe, r.hinhThuc, String(body.ghi_chu || ''), r.phieuChiId, id,
     )
     .run();
+  if (extra.length) {
+    await c.env.DB.batch(
+      extra.map((x, i) =>
+        c.env.DB.prepare(
+          `INSERT INTO phieu_thu (id, ngay, khach_hang_id, dau_muc, kieu_qt, loai_tien, lo_ids, so_tien, giam_tru, tien_te, hinh_thuc, ghi_chu, nguoi_nhap, gio, phieu_chi_id)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ).bind(
+          `PT-${Date.now().toString(36)}-${i + 2}`, String(body.ngay || todayStr()), x.khId, x.dauMuc, x.kieuQt, x.loaiTien, x.loIds,
+          x.soTien, x.giamTru, x.tienTe, x.hinhThuc, String(body.ghi_chu || ''), c.get('user').display_name, String(body.gio || ''), x.phieuChiId,
+        ),
+      ),
+    );
+  }
   return c.json({ success: true, id });
 });
 

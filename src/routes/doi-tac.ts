@@ -231,8 +231,8 @@ async function renderKhachList(db: D1Database, sort: string, search: string, lin
     return `<tr>
       <td><input type="checkbox" class="kh-check rounded border-bordergray" value="${esc(kh.id)}" data-ds="${esc(JSON.stringify(dsData))}"></td>
       <td class="font-mono">${esc(kh.ma_kh)}</td>
-      <td>${links.kh(kh.id, kh.ten)}</td>
-      <td>${links.dauMuc(r.dauMuc)}</td>
+      <td class="whitespace-nowrap">${links.kh(kh.id, kh.ten)}</td>
+      <td class="whitespace-nowrap">${links.dauMuc(r.dauMuc)}</td>
       <td>${ratingChip(rating(kh.danh_gia_manual, sum.maxOverdue))}</td>
       <td class="htql-num font-semibold ${owes ? 'text-error' : ''}" data-sort="${r.net.PLN || 0}">${ccyLines(r.net)}</td>
       <td class="htql-num">${ccyLines(r.owedVT)}</td>
@@ -276,7 +276,7 @@ async function renderHangList(db: D1Database, search: string, links: Links): Pro
     return `<tr>
       <td><input type="checkbox" class="hang-check rounded border-bordergray" value="${esc(h.id)}"></td>
       <td class="font-mono text-bodytext">${esc(h.id)}</td>
-      <td>${links.hang(h.id, h.ten)}</td>
+      <td class="whitespace-nowrap">${links.hang(h.id, h.ten)}</td>
       <td>${esc(h.nuoc)}</td>
       <td>${esc(h.dia_chi)}</td>
       <td class="htql-num">${lots.length}</td>
@@ -306,7 +306,7 @@ async function renderCtyList(db: D1Database, sort: string, search: string, links
       <td><input type="checkbox" class="cty-check rounded border-bordergray" value="${esc(r.id)}"></td>
       <td class="font-mono text-bodytext">${esc(r.id)}</td>
       <td>${links.cty(r.id, r.name)}${r.cty.ten_ngan ? `<div class="htql-sub">${esc(r.cty.ten)}</div>` : ''}</td>
-      <td>${links.dauMuc(r.dauMuc)}</td>
+      <td class="whitespace-nowrap">${links.dauMuc(r.dauMuc)}</td>
       <td class="htql-num">${ccyLines(r.total)}</td>
       <td class="htql-num text-success">${ccyLines(r.paid)}</td>
       <td class="htql-num font-semibold ${owes ? 'text-error' : ''}" data-sort="${r.net.PLN || 0}">${ccyLines(r.net)}</td>

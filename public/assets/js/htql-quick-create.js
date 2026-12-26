@@ -102,7 +102,7 @@
       list.classList.add("hidden");
       open(holder.getAttribute("data-create-kind"), wrap.getAttribute("data-id"), typed);
     });
-    list.prepend(item);
+    list.append(item);
   }
 
   document.addEventListener("input", function (e) {

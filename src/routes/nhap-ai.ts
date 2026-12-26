@@ -391,7 +391,7 @@ nhapAiRoutes.post('/doc', async (c) => {
   };
 
   const preview = isImage
-    ? `<img src="/nhap-ai/anh/${original.id}" alt="Ảnh gốc" class="w-full rounded border border-bordergray">`
+    ? `<div style="max-height:55vh;overflow:auto"><img src="/nhap-ai/anh/${original.id}" alt="Ảnh gốc" class="w-full rounded border border-bordergray"></div>`
     : `<p><a class="htql-link" href="/nhap-ai/anh/${original.id}">Tải file gốc (${esc(file?.name)})</a></p>`;
 
   const content = `${pageHeader(`Xem trước · ${kind === 'so' ? 'Sổ thu chi' : 'Phiếu xe'}`, {

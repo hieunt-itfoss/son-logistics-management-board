@@ -1394,3 +1394,4 @@ th[draggable="true"] { cursor: grab; }
   .page-wrapper { margin-left: 0 !important; }
   .body-wrapper { padding-top: 0 !important; }
 }
+.htql-bulkbar.hidden { display: none; }

@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import type { Env, Role, AppVariables } from '../types';
 import type { EffectivePerms } from '../utils/permissions';
 import { layout } from '../utils/layout';
+import { hasPermission } from '../middleware/auth';
 import {
   modalShell,
   modalFooterInner,
@@ -417,9 +418,11 @@ loHangRoutes.get('/', async (c) => {
     html += `<a href="/lo-hang/create?loai=tien" class="htql-dt-btn">
       <iconify-icon icon="solar:wallet-money-linear"></iconify-icon> Phiếu thu tiền
     </a>`;
-    html += `<a href="/nhap-ai" class="htql-dt-btn">
-      <iconify-icon icon="solar:magic-stick-3-linear"></iconify-icon> Nhập AI
-    </a>`;
+    if (hasPermission(c.get('perms').role, 'nhap-ai')) {
+      html += `<a href="/nhap-ai" class="htql-dt-btn">
+        <iconify-icon icon="solar:magic-stick-3-linear"></iconify-icon> Nhập AI
+      </a>`;
+    }
     html += `<button type="button" onclick="openImportModal()" class="htql-dt-btn">
       <iconify-icon icon="solar:import-linear"></iconify-icon> Import
     </button>`;
