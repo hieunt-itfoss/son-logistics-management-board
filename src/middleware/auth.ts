@@ -155,6 +155,9 @@ export const ROLE_PERMISSIONS: Record<Role, string[]> = {
     "thu-chi",
     "cong-cu",
     "manager",
+    "bao-cao",
+    "dau-muc",
+    "nhap-ai",
   ],
   ketoanTruong: [
     "dashboard",
@@ -167,6 +170,8 @@ export const ROLE_PERMISSIONS: Record<Role, string[]> = {
     "cham-cong",
     "thu-chi",
     "cong-cu",
+    "bao-cao",
+    "nhap-ai",
   ],
   ketoanVien: [
     "dashboard",
@@ -179,6 +184,8 @@ export const ROLE_PERMISSIONS: Record<Role, string[]> = {
     "cham-cong",
     "thu-chi",
     "cong-cu",
+    "bao-cao",
+    "nhap-ai",
   ],
   nhanvien: [
     "dashboard",
@@ -191,6 +198,8 @@ export const ROLE_PERMISSIONS: Record<Role, string[]> = {
     "cham-cong",
     "thu-chi",
     "cong-cu",
+    "bao-cao",
+    "nhap-ai",
   ],
   kho: ["lo-hang", "kho"],
   laixe: ["lo-hang"],

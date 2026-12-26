@@ -1,6 +1,5 @@
 import { Hono } from 'hono';
 import type { Env, Role, AppVariables } from '../types';
-import { DM_GROUP_LABEL, type DauMucGroup } from '../types';
 import type { EffectivePerms } from '../utils/permissions';
 import { layout } from '../utils/layout';
 import {
@@ -8,17 +7,11 @@ import {
   modalFooterInner,
   btnModalChip,
   btnSecondary,
-  btnPrimary,
-  btnDanger,
   btnModalOutline,
   searchField,
   formField,
   input,
   searchSelect,
-  card,
-  pageHeader,
-  kpiCard,
-  badge,
   FILTER_LABEL_CLASS,
 } from '../utils/ui';
 import {
@@ -35,6 +28,13 @@ import {
   type NewChuyenDraft,
 } from '../utils/import-data';
 import { khongDau } from '../utils';
+import { loHangFormRoutes, nextSlipId } from './lo-hang-form';
+import { rangeBar, rangeFor } from '../utils/date-range';
+import { addCcy, type CcyMap } from '../utils/finance';
+import { ccyLines, dueCell, makeLinks, payCell } from '../utils/html';
+import { hasDebt, loadLedger, remainingByCcy, remainingOf, tteOf } from '../utils/ledger';
+import { DAU_MUC_TIEN_HANG } from '../utils/dau-muc';
+import { todayStr } from '../utils/dates';
 
 export const loHangRoutes = new Hono<{ Bindings: Env; Variables: AppVariables }>();
 
@@ -78,7 +78,7 @@ const ALL_COLS = [
   'ma','ngayLenXe','ngayVe','soXe','bienSo','tuyenVT',
   'nguoiGui','nguoiNhan','nguoiTao','nguoiThu',
   'soKien','daTraHang','luuKho','ghiChu',
-  'donGia','thanhTien','soTienHang',
+  'donGia','thanhTien','soTienHang','thanhToan','hanTT',
 ] as const;
 
 type ColKey = typeof ALL_COLS[number];
@@ -101,6 +101,8 @@ const COL_DEFS: Record<ColKey, { label: string; group: 'info'|'hang'|'money'; cl
   donGia:     { label:'Đơn giá',      group:'money', cls:'num',     filterable:false },
   thanhTien:  { label:'Tiền vận tải', group:'money', cls:'num money', filterable:false },
   soTienHang: { label:'Tiền hàng',    group:'money', cls:'num money', filterable:false },
+  thanhToan:  { label:'Thanh toán',   group:'money', cls:'',        filterable:false },
+  hanTT:      { label:'Hạn thanh toán', group:'money', cls:'',      filterable:false },
 };
 
 const LIMITED_COLS: ColKey[] = [
@@ -148,24 +150,6 @@ function esc(s: string | null | undefined): string {
   return String(s || '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c] || '');
 }
 
-function getVisibleCols(role: Role, hiddenParam: string): ColKey[] {
-  const perm = ROLE_PERMS[role];
-  const base: ColKey[] = perm.loCols === 'all' ? [...ALL_COLS] : [...perm.loCols];
-  const hidden = new Set(hiddenParam ? hiddenParam.split(',').filter(Boolean) : []);
-  return base.filter(c => !hidden.has(c));
-}
-
-function rangeLabel(range: string): string {
-  switch(range) {
-    case 'today': return 'Hôm nay';
-    case 'thisWeek': return 'Tuần này';
-    case 'thisMonth': return 'Tháng này';
-    case 'all': return 'Tất cả';
-    case 'custom': return 'Tùy chọn';
-    default: return range;
-  }
-}
-
 interface LoRow {
   id: string;
   chuyen_xe_id: string;
@@ -196,6 +180,9 @@ interface LoRow {
   nguoi_tao_ten: string;
   nguoi_thu_ten: string;
   tai_xe_id: string;
+  xe_id: string | null;
+  loai_phieu: string;
+  ngay: string;
 }
 
 // ─── SQL Query ───────────────────────────────────────────────
@@ -205,7 +192,7 @@ const LO_HANG_SQL = `
     h.ten as hang_ten,
     cx.ngay_di, cx.ngay_den, cx.tai_xe_id, cx.tuyen_id,
     t.ten as tuyen_ten, t.mau as tuyen_mau,
-    x.bien_so, x.so_xe,
+    x.bien_so, x.so_xe, x.id as xe_id,
     nv1.ten as nguoi_tao_ten,
     nv2.ten as nguoi_thu_ten
   FROM lo_hang lh
@@ -225,13 +212,11 @@ loHangRoutes.get('/', async (c) => {
   const perm = loHangPerm(c.get('perms'));
 
   // Query params
-  const filterRange = c.req.query('range') || 'thisMonth';
-  const customFrom = c.req.query('from') || '';
-  const customTo = c.req.query('to') || '';
+  const range = await rangeFor(c, 'lo-hang', '30d');
+  const links = makeLinks(role);
   const freeSearch = c.req.query('q') || '';
   const filterCol = c.req.query('fc') || '';
   const filterVal = c.req.query('fv') || '';
-  const hiddenCols = c.req.query('hide') || '';
   const collapsedParam = c.req.query('collapsed') || '';
 
   // Build WHERE clauses
@@ -243,44 +228,16 @@ loHangRoutes.get('/', async (c) => {
     conditions.push(`cx.tai_xe_id = (SELECT nv.id FROM nhan_vien nv WHERE nv.vai_tro = 'laixe' LIMIT 1)`);
   }
 
-  // Date range filter on chuyen_xe.ngay_di.
-  // Phiếu chưa gắn chuyến (DK) have NULL ngay_di — include them via created_at
-  // so they are not hidden by the default "thisMonth" filter.
-  const today = new Date();
-  const yyyy = today.getFullYear();
-  const mm = String(today.getMonth() + 1).padStart(2, '0');
-  const dd = String(today.getDate()).padStart(2, '0');
-  const todayStr = `${yyyy}-${mm}-${dd}`;
-
-  const pushDateRange = (from: string, to: string) => {
-    conditions.push(`(
-      (cx.ngay_di >= ? AND cx.ngay_di <= ?)
-      OR (
-        (lh.chuyen_xe_id IS NULL OR lh.chuyen_xe_id = '')
-        AND date(lh.created_at) >= ? AND date(lh.created_at) <= ?
-      )
-    )`);
-    params.push(from, to, from, to);
-  };
-
-  if (filterRange === 'today') {
-    pushDateRange(todayStr, todayStr);
-  } else if (filterRange === 'thisWeek') {
-    const dayOfWeek = today.getDay();
-    const mondayOffset = dayOfWeek === 0 ? -6 : 1 - dayOfWeek;
-    const monday = new Date(today);
-    monday.setDate(today.getDate() + mondayOffset);
-    const sunday = new Date(monday);
-    sunday.setDate(monday.getDate() + 6);
-    const from = `${monday.getFullYear()}-${String(monday.getMonth()+1).padStart(2,'0')}-${String(monday.getDate()).padStart(2,'0')}`;
-    const to = `${sunday.getFullYear()}-${String(sunday.getMonth()+1).padStart(2,'0')}-${String(sunday.getDate()).padStart(2,'0')}`;
-    pushDateRange(from, to);
-  } else if (filterRange === 'thisMonth') {
-    pushDateRange(`${yyyy}-${mm}-01`, todayStr);
-  } else if (filterRange === 'custom' && customFrom && customTo) {
-    pushDateRange(customFrom, customTo);
+  // Slips without a trip are dated by their own date or creation day.
+  const slipDate = "COALESCE(cx.ngay_di, NULLIF(lh.ngay, ''), date(lh.created_at))";
+  if (range.from) {
+    conditions.push(`${slipDate} >= ?`);
+    params.push(range.from);
   }
-  // 'all' = no date filter
+  if (range.to) {
+    conditions.push(`${slipDate} <= ?`);
+    params.push(range.to);
+  }
 
   // Column filter — supports multiple columns at once.
   // Source: 'filters' param (JSON [{c,v}]) + legacy fc/fv pair (backward compatible).
@@ -342,27 +299,23 @@ loHangRoutes.get('/', async (c) => {
   const khRes = await c.env.DB.prepare('SELECT id, ten, ma_kh FROM khach_hang ORDER BY ten').all();
   const hangRes = await c.env.DB.prepare('SELECT id, ten FROM hang ORDER BY ten').all();
 
-  // Column visibility
-  const cols = getVisibleCols(role, hiddenCols);
-  const visibleByGroup: Record<string, ColKey[]> = { info:[], hang:[], money:[] };
-  cols.forEach(c2 => {
-    const def = COL_DEFS[c2];
-    if (def) visibleByGroup[def.group].push(c2);
-  });
+  const permCols = ROLE_PERMS[role].loCols;
+  const cols: ColKey[] = permCols === 'all' ? [...ALL_COLS] : [...permCols];
+  const ledger = await loadLedger(c.env.DB);
 
   // Group by chuyen_xe_id
   const collapsed = new Set(collapsedParam ? collapsedParam.split(',').filter(Boolean) : []);
   const byChuyen = new Map<string, LoRow[]>();
   lots.forEach(l => {
-    const k = l.chuyen_xe_id || '_NO_CHUYEN_';
+    const k = l.loai_phieu === 'tien' ? '_TIEN_' : l.chuyen_xe_id || '_NO_CHUYEN_';
     if (!byChuyen.has(k)) byChuyen.set(k, []);
     byChuyen.get(k)!.push(l);
   });
 
-  // Sort chuyen groups: newest ngay_den first, no-chuyen last
+  // Newest return date first; slips waiting for a vehicle and money-only slips last.
+  const tail = (k: string) => (k === '_NO_CHUYEN_' ? 1 : k === '_TIEN_' ? 2 : 0);
   const chuyenIds = Array.from(byChuyen.keys()).sort((a, b) => {
-    if (a === '_NO_CHUYEN_') return 1;
-    if (b === '_NO_CHUYEN_') return -1;
+    if (tail(a) || tail(b)) return tail(a) - tail(b);
     const aDate = byChuyen.get(a)![0]?.ngay_den || '';
     const bDate = byChuyen.get(b)![0]?.ngay_den || '';
     return bDate.localeCompare(aDate);
@@ -372,27 +325,28 @@ loHangRoutes.get('/', async (c) => {
   const defaultCollapsed = collapsed.size === 0 && chuyenIds.length > 1;
   if (defaultCollapsed) {
     chuyenIds.forEach((cid, i) => {
-      if (cid !== '_NO_CHUYEN_' && i > 0) collapsed.add(cid);
+      if (!tail(cid) && i > 0) collapsed.add(cid);
     });
   }
   const collapsedParamEffective = Array.from(collapsed).join(',');
 
-  // Totals
+  // Totals are kept per currency; transport and goods may use different ones.
   let totalSoKien = 0, totalDaTra = 0;
-  const totalsByCcy: Record<string, { thanhTien: number; soTienHang: number }> = {};
+  const totalVT: CcyMap = {};
+  const totalTH: CcyMap = {};
   lots.forEach(l => {
     totalSoKien += l.so_kien;
     totalDaTra += l.da_tra_hang;
-    if (!totalsByCcy[l.tien_te]) totalsByCcy[l.tien_te] = { thanhTien: 0, soTienHang: 0 };
-    totalsByCcy[l.tien_te].thanhTien += l.thanh_tien;
-    totalsByCcy[l.tien_te].soTienHang += (l.so_tien_hang || 0);
+    if (l.thanh_tien) addCcy(totalVT, l.tien_te, l.thanh_tien);
+    if (l.so_tien_hang > 0) addCcy(totalTH, l.tien_te_th || l.tien_te, l.so_tien_hang);
   });
   const totalLuuKho = totalSoKien - totalDaTra;
-
-  const fmtCcy = (k: 'thanhTien'|'soTienHang') => {
-    const arr = Object.entries(totalsByCcy).map(([t, v]) => v[k] > 0 ? `${fmtNum(v[k])} ${t}` : null).filter(Boolean);
-    return arr.length ? arr.join('<br>') : '0';
-  };
+  const remainingTotal: CcyMap = {};
+  for (const l of lots) {
+    const lot = ledger.lotById.get(l.id);
+    if (!lot) continue;
+    for (const [t, v] of Object.entries(remainingByCcy(lot))) addCcy(remainingTotal, t, v);
+  }
 
   // Filter chip display (multi-filter)
   const resolveFilterDisplay = (col: string, val: string): string => {
@@ -452,11 +406,19 @@ loHangRoutes.get('/', async (c) => {
     .htql-bulk-danger:hover{background:#fde8e6}
   </style>`;
 
+  html += rangeBar(c.req.url, range);
+
   // Toolbar
   html += '<div class="htql-dt-toolbar">';
   if (perm.canCreateLo) {
     html += `<a href="/lo-hang/create" class="btn flex items-center gap-1.5 cursor-pointer text-sm">
       <iconify-icon icon="solar:add-circle-linear"></iconify-icon> Phiếu mới
+    </a>`;
+    html += `<a href="/lo-hang/create?loai=tien" class="htql-dt-btn">
+      <iconify-icon icon="solar:wallet-money-linear"></iconify-icon> Phiếu thu tiền
+    </a>`;
+    html += `<a href="/nhap-ai" class="htql-dt-btn">
+      <iconify-icon icon="solar:magic-stick-3-linear"></iconify-icon> Nhập AI
     </a>`;
     html += `<button type="button" onclick="openImportModal()" class="htql-dt-btn">
       <iconify-icon icon="solar:import-linear"></iconify-icon> Import
@@ -466,36 +428,10 @@ loHangRoutes.get('/', async (c) => {
   html += `<input type="hidden" name="fc" value="${esc(filterCol)}">`;
   html += `<input type="hidden" name="fv" value="${esc(filterVal)}">`;
   html += `<input type="hidden" name="filters" value="${esc(filtersParam)}">`;
-  html += `<input type="hidden" name="hide" value="${esc(hiddenCols)}">`;
   html += `<input type="hidden" name="collapsed" value="${esc(collapsedParamEffective)}">`;
-
-  html += searchSelect({
-    name: 'range',
-    class: 'w-[9rem] shrink-0',
-    onchange: 'this.form.submit()',
-    value: filterRange,
-    placeholder: 'Thời gian',
-    options: [
-      { value: 'today', label: 'Hôm nay' },
-      { value: 'thisWeek', label: 'Tuần này' },
-      { value: 'thisMonth', label: 'Tháng này' },
-      { value: 'custom', label: 'Tùy chọn' },
-      { value: 'all', label: 'Tất cả' },
-    ],
-  });
-
-  if (filterRange === 'custom') {
-    html += input({ type: 'date', name: 'from', value: esc(customFrom), onchange: 'this.form.submit()', class: 'w-auto' });
-    html += `<span class="text-bodytext dark:text-darklink text-sm">\u2192</span>`;
-    html += input({ type: 'date', name: 'to', value: esc(customTo), onchange: 'this.form.submit()', class: 'w-auto' });
-  }
 
   html += searchField({ value: freeSearch, placeholder: 'Tìm mã, khách, hãng, xe, tuyến...', auto: true });
   html += `</form>`;
-
-  html += `<button onclick="document.getElementById('colTogglePanel').classList.toggle('hidden')" class="htql-dt-btn">
-  <iconify-icon icon="solar:settings-linear"></iconify-icon> Cột (${cols.length}/${ALL_COLS.length})
-  </button>`;
 
   html += `<span class="htql-chip">
     <iconify-icon icon="solar:sort-from-top-to-bottom-linear"></iconify-icon> Group: Chuyến
@@ -508,56 +444,22 @@ loHangRoutes.get('/', async (c) => {
     html += `<div class="htql-dt-chips">`;
     html += `<span class="text-xs text-bodytext dark:text-darklink">Bộ lọc:</span>`;
     filterChips.forEach(chip => html += chip);
-    html += `<a href="/lo-hang?range=${filterRange}" class="text-xs text-error hover:underline">Xoá tất cả</a>`;
+    html += `<a href="/lo-hang" class="text-xs text-error hover:underline">Xoá tất cả</a>`;
     html += `</div>`;
   }
 
-  // Column visibility panel (hidden by default)
-  const permCols: ColKey[] = perm.loCols === 'all' ? [...ALL_COLS] : [...perm.loCols];
-  html += `<div id="colTogglePanel" class="hidden htql-dt-col-panel">
-    <div class="text-xs font-semibold text-dark dark:text-white mb-2">Hiển thị cột:</div>
-    <form method="GET" action="/lo-hang" class="flex flex-wrap gap-3" id="colForm">
-      <input type="hidden" name="range" value="${esc(filterRange)}">
-      <input type="hidden" name="q" value="${esc(freeSearch)}">
-      <input type="hidden" name="fc" value="${esc(filterCol)}">
-      <input type="hidden" name="fv" value="${esc(filterVal)}">
-      <input type="hidden" name="collapsed" value="${esc(collapsedParamEffective)}">`;
-  permCols.forEach(col => {
-    const def = COL_DEFS[col];
-    const checked = cols.includes(col);
-    html += `<label class="flex items-center gap-1 text-xs text-dark dark:text-darklink cursor-pointer">
-      <input type="checkbox" name="hide_check" value="${col}" ${checked ? 'checked' : ''} class="rounded border-bordergray"> ${def?.label || col}
-    </label>`;
-  });
-  html += `<button type="submit" class="btn text-xs px-3 py-1" id="colToggleSubmit">Áp dụng</button>
-    </form>
-  </div>`;
-
   // Grid table
   const totalColspan = 2 + cols.length + (perm.canEdit ? 1 : 0);
-  html += `<div class="htql-dt-scroll"><table>`;
+  html += `<div class="htql-dt-scroll"><table data-table="lo-hang">`;
   html += `<thead>`;
-
-  // Group header row
-  html += `<tr>`;
-  html += `<th style="width:28px"></th>`;
-  html += `<th style="width:32px">
-    <div class="htql-dt-th-inner" style="justify-content:center"><input type="checkbox" id="selectAll" class="rounded border-bordergray" title="Chọn tất cả"></div>
-  </th>`;
-  if (visibleByGroup.info.length)
-    html += `<th class="text-center" colspan="${visibleByGroup.info.length}"><div class="htql-dt-th-inner" style="justify-content:center">Thông tin chung</div></th>`;
-  if (visibleByGroup.hang.length)
-    html += `<th class="htql-col-hang text-center" colspan="${visibleByGroup.hang.length}"><div class="htql-dt-th-inner" style="justify-content:center;color:#7c3aed">Nhóm HÀNG</div></th>`;
-  if (visibleByGroup.money.length)
-    html += `<th class="htql-col-money text-center" colspan="${visibleByGroup.money.length}"><div class="htql-dt-th-inner" style="justify-content:center;color:#16a34a">Nhóm TIỀN</div></th>`;
-  if (perm.canEdit) html += `<th style="width:50px"><div class="htql-dt-th-inner">Công cụ</div></th>`;
-  html += `</tr>`;
 
   // Column header row (sortable)
   html += `<tr class="htql-dt-header-row">`;
   html += `<th style="width:28px"></th>`;
-  html += `<th style="width:32px"></th>`;
-  cols.forEach((col, colIdx) => {
+  html += `<th style="width:32px">
+    <div class="htql-dt-th-inner" style="justify-content:center"><input type="checkbox" id="selectAll" class="rounded border-bordergray" title="Chọn tất cả"></div>
+  </th>`;
+  cols.forEach((col) => {
     const def = COL_DEFS[col];
     const isHang = def?.group === 'hang';
     const isMoney = def?.group === 'money';
@@ -581,6 +483,7 @@ loHangRoutes.get('/', async (c) => {
   // Group rows and data rows
   chuyenIds.forEach(chuyenId => {
     const isNoChuyen = chuyenId === '_NO_CHUYEN_';
+    const isMoneyGroup = chuyenId === '_TIEN_';
     const chLots = byChuyen.get(chuyenId) || [];
     const sumKien = chLots.reduce((s, l) => s + l.so_kien, 0);
     const sumDaTra = chLots.reduce((s, l) => s + l.da_tra_hang, 0);
@@ -611,10 +514,15 @@ loHangRoutes.get('/', async (c) => {
       const isMoney = def?.group === 'money';
       const tdCls = isHang ? ' htql-col-hang' : isMoney ? ' htql-col-money' : '';
       let v = '';
-      if (col === 'ma') v = isNoChuyen ? `<strong class="text-warning">Chưa chuyến (${chLots.length})</strong>` : `<strong>${esc(chuyenId)}</strong>`;
+      if (col === 'ma') v = isMoneyGroup
+        ? `<strong class="text-primary">Phiếu thu tiền (${chLots.length})</strong>`
+        : isNoChuyen || firstLo?.xe_id === VIRTUAL_XE_ID
+          ? `<strong class="text-warning">Chờ xếp xe${isNoChuyen ? '' : ` · ${esc(chuyenId)}`} (${chLots.length})</strong>`
+          : `<strong>${esc(chuyenId)}</strong>`;
+      else if (isMoneyGroup && col !== 'thanhTien' && col !== 'soTienHang') v = '';
       else if (col === 'ngayLenXe') v = firstLo?.ngay_di ? fmtDate(firstLo.ngay_di) : '\u2014';
       else if (col === 'ngayVe') v = firstLo?.ngay_den ? fmtDate(firstLo.ngay_den) : '\u2014';
-      else if (col === 'soXe') v = esc(firstLo?.so_xe);
+      else if (col === 'soXe') v = firstLo?.so_xe && firstLo.xe_id !== VIRTUAL_XE_ID ? links.xe(firstLo.xe_id || '', firstLo.so_xe) : '';
       else if (col === 'bienSo') v = esc(firstLo?.bien_so);
       else if (col === 'tuyenVT') v = firstLo?.tuyen_ten
         ? `<span class="inline-block px-2 py-0.5 rounded text-xs font-medium" style="background:${tuyenColor(firstLo.tuyen_mau)}">${esc(firstLo.tuyen_ten)}</span>` : '';
@@ -646,43 +554,43 @@ loHangRoutes.get('/', async (c) => {
           switch(col) {
             case 'ma':
               v = `<a href="/lo-hang/${esc(lo.id)}" class="text-primary hover:underline font-medium">${esc(lo.id)}</a>`;
-              if (lo.so_kien === 0) v += ` <span class="inline-block px-1.5 py-0.5 rounded text-[10px] bg-lightwarning text-warning">tiền only</span>`;
+              if (lo.loai_phieu === 'tien') v += ` <span class="inline-block px-1.5 py-0.5 rounded text-[10px] bg-lightwarning text-warning">thu tiền</span>`;
               sortVal = lo.id;
               break;
             case 'ngayLenXe':
-              v = lo.ngay_di ? `<a href="${buildGridUrl(c,{fc:'ngayLenXe',fv:lo.ngay_di})}" class="text-dark dark:text-darklink hover:text-primary no-underline">${fmtDate(lo.ngay_di)}</a>` : '<span class="text-warning">\u2014 (chưa)</span>';
-              sortVal = lo.ngay_di || '';
+              v = lo.ngay_di ? `<a href="${buildGridUrl(c,{fc:'ngayLenXe',fv:lo.ngay_di})}" class="htql-link">${fmtDate(lo.ngay_di)}</a>` : lo.loai_phieu === 'tien' ? fmtDate(lo.ngay) : '<span class="text-warning">\u2014 (chưa)</span>';
+              sortVal = lo.ngay_di || lo.ngay || '';
               break;
             case 'ngayVe':
-              v = lo.ngay_den ? `<a href="${buildGridUrl(c,{fc:'ngayVe',fv:lo.ngay_den})}" class="text-dark dark:text-darklink hover:text-primary no-underline">${fmtDate(lo.ngay_den)}</a>` : '<span class="text-warning">\u2014 (chưa)</span>';
+              v = lo.ngay_den ? `<a href="${buildGridUrl(c,{fc:'ngayVe',fv:lo.ngay_den})}" class="htql-link">${fmtDate(lo.ngay_den)}</a>` : '\u2014';
               sortVal = lo.ngay_den || '';
               break;
             case 'soXe':
-              v = lo.so_xe ? `<a href="${buildGridUrl(c,{fc:'soXe',fv:lo.so_xe})}" class="text-dark dark:text-darklink hover:text-primary no-underline">${esc(lo.so_xe)}</a>` : '<span class="text-bodytext dark:text-darklink">\u2014</span>';
+              v = lo.so_xe && lo.xe_id !== VIRTUAL_XE_ID ? links.xe(lo.xe_id || '', lo.so_xe) : '\u2014';
               sortVal = lo.so_xe || '';
               break;
             case 'bienSo':
-              v = lo.bien_so ? `<a href="${buildGridUrl(c,{fc:'bienSo',fv:lo.bien_so})}" class="text-dark dark:text-darklink hover:text-primary no-underline">${esc(lo.bien_so)}</a>` : '<span class="text-bodytext dark:text-darklink">\u2014</span>';
+              v = lo.bien_so && lo.xe_id !== VIRTUAL_XE_ID ? links.xe(lo.xe_id || '', lo.bien_so) : '\u2014';
               sortVal = lo.bien_so || '';
               break;
             case 'tuyenVT':
-              v = lo.tuyen_ten ? `<a href="${buildGridUrl(c,{fc:'tuyenVT',fv:lo.chuyen_xe_id ? '' : ''})}" class="no-underline"><span class="inline-block px-2 py-0.5 rounded text-xs font-medium" style="background:${tuyenColor(lo.tuyen_mau)}">${esc(lo.tuyen_ten)}</span></a>` : '';
+              v = lo.tuyen_ten ? `<span class="inline-block px-2 py-0.5 rounded text-xs font-medium" style="background:${tuyenColor(lo.tuyen_mau)}">${esc(lo.tuyen_ten)}</span>` : '';
               sortVal = lo.tuyen_ten || '';
               break;
             case 'nguoiGui':
-              v = lo.hang_ten ? `<a href="${buildGridUrl(c,{fc:'nguoiGui',fv:lo.hang_id})}" class="text-dark dark:text-darklink hover:text-primary no-underline">${esc(lo.hang_ten)}</a>` : '';
+              v = lo.hang_ten && lo.hang_id !== 'H-NONE' ? links.hang(lo.hang_id, lo.hang_ten) : '';
               sortVal = lo.hang_ten || '';
               break;
             case 'nguoiNhan':
-              v = lo.khach_hang_ten ? `<a href="${buildGridUrl(c,{fc:'nguoiNhan',fv:lo.khach_hang_id})}" class="text-dark dark:text-darklink hover:text-primary no-underline">${esc(lo.khach_hang_ten)}</a>` : '';
+              v = lo.khach_hang_ten ? links.kh(lo.khach_hang_id, lo.khach_hang_ten) : '';
               sortVal = lo.khach_hang_ten || '';
               break;
             case 'nguoiTao':
-              v = lo.nguoi_tao_ten ? `<a href="${buildGridUrl(c,{fc:'nguoiTao',fv:lo.nguoi_tao})}" class="text-dark dark:text-darklink hover:text-primary no-underline">${esc(lo.nguoi_tao_ten)}</a>` : '\u2014';
+              v = lo.nguoi_tao_ten ? `<a href="${buildGridUrl(c,{fc:'nguoiTao',fv:lo.nguoi_tao})}" class="htql-link">${esc(lo.nguoi_tao_ten)}</a>` : '\u2014';
               sortVal = lo.nguoi_tao_ten || '';
               break;
             case 'nguoiThu':
-              v = lo.nguoi_thu_ten ? `<a href="${buildGridUrl(c,{fc:'nguoiThu',fv:lo.nguoi_thu})}" class="text-dark dark:text-darklink hover:text-primary no-underline">${esc(lo.nguoi_thu_ten)}</a>` : '\u2014';
+              v = lo.nguoi_thu_ten ? `<a href="${buildGridUrl(c,{fc:'nguoiThu',fv:lo.nguoi_thu})}" class="htql-link">${esc(lo.nguoi_thu_ten)}</a>` : '\u2014';
               sortVal = lo.nguoi_thu_ten || '';
               break;
             case 'soKien':
@@ -712,15 +620,25 @@ loHangRoutes.get('/', async (c) => {
               sortVal = String(lo.don_gia);
               break;
             case 'thanhTien':
-              v = `${fmtNum(lo.thanh_tien)} <span class="text-xs text-bodytext dark:text-darklink">${esc(lo.tien_te)}</span>`;
+              v = links.money(lo.thanh_tien, lo.tien_te);
               sortVal = String(lo.thanh_tien);
               break;
             case 'soTienHang':
-              v = (lo.so_tien_hang > 0)
-                ? `${fmtNum(lo.so_tien_hang)} <span class="text-xs text-bodytext dark:text-darklink">${esc(lo.tien_te_th || lo.tien_te)}</span>`
-                : '\u2014';
+              v = lo.so_tien_hang > 0 ? links.money(lo.so_tien_hang, lo.tien_te_th || lo.tien_te) : '\u2014';
               sortVal = String(lo.so_tien_hang || 0);
               break;
+            case 'thanhToan': {
+              const lot = ledger.lotById.get(lo.id);
+              v = lot ? payCell(lot) : '\u2014';
+              sortVal = lot ? String(Object.values(remainingByCcy(lot)).reduce((a, b) => a + b, 0)) : '0';
+              break;
+            }
+            case 'hanTT': {
+              const lot = ledger.lotById.get(lo.id);
+              v = lot ? dueCell(lot) : '\u2014';
+              sortVal = lot && hasDebt(lot) ? lot.dueDate : '';
+              break;
+            }
           }
           // Filter value (must match server-side colToSql)
           let fval = '';
@@ -765,8 +683,9 @@ loHangRoutes.get('/', async (c) => {
     if (col === 'soKien') v = `<strong>${fmtNum(totalSoKien)}</strong>`;
     else if (col === 'daTraHang') v = `<strong>${fmtNum(totalDaTra)}</strong>`;
     else if (col === 'luuKho') v = totalLuuKho > 0 ? `<strong style="color:#7c3aed">${fmtNum(totalLuuKho)}</strong>` : '0';
-    else if (col === 'thanhTien') v = `<strong style="color:#16a34a">${fmtCcy('thanhTien')}</strong>`;
-    else if (col === 'soTienHang') v = `<strong>${fmtCcy('soTienHang')}</strong>`;
+    else if (col === 'thanhTien') v = `<strong style="color:#16a34a">${ccyLines(totalVT)}</strong>`;
+    else if (col === 'soTienHang') v = `<strong>${ccyLines(totalTH)}</strong>`;
+    else if (col === 'thanhToan') v = `<span class="htql-sub">còn</span> <strong class="text-error">${ccyLines(remainingTotal)}</strong>`;
     else if (col === 'ma') v = `<span class="text-bodytext dark:text-darklink font-normal">Tổng ${lots.length} phiếu:</span>`;
     html += `<td class="text-xs" style="text-align:${isNum?'right':'left'}">${v}</td>`;
   });
@@ -777,7 +696,7 @@ loHangRoutes.get('/', async (c) => {
 
   // Footer
   html += `<div class="htql-dt-footer">
-    <span>${chuyenIds.length} chuyến \u00B7 ${lots.length} phiếu \u00B7 <strong>${rangeLabel(filterRange)}</strong></span>
+    <span>${chuyenIds.length} nhóm \u00B7 ${lots.length} phiếu \u00B7 <strong>${range.label}</strong></span>
     <span>Vai trò: <strong>${user.display_name} (${role})</strong></span>
   </div>`;
 
@@ -787,23 +706,6 @@ loHangRoutes.get('/', async (c) => {
 
   // Client-side scripts
   html += `<script>
-  // Column toggle form: invert checkbox -> hidden param
-  document.getElementById('colToggleSubmit')?.addEventListener('click', function(e) {
-    e.preventDefault();
-    const form = document.getElementById('colForm');
-    const checked = Array.from(form.querySelectorAll('input[name="hide_check"]:checked')).map(cb => cb.value);
-    const allPerm = [${permCols.map(c => `'${c}'`).join(',')}];
-    const hidden = allPerm.filter(c => !checked.includes(c));
-    const hiddenInput = document.createElement('input');
-    hiddenInput.type = 'hidden';
-    hiddenInput.name = 'hide';
-    hiddenInput.value = hidden.join(',');
-    form.appendChild(hiddenInput);
-    // Remove checkboxes so they don't go as params
-    form.querySelectorAll('input[name="hide_check"]').forEach(cb => cb.remove());
-    form.submit();
-  });
-
   // Select all checkbox
   document.getElementById('selectAll')?.addEventListener('change', function() {
     document.querySelectorAll('.lo-check').forEach(cb => { cb.checked = this.checked; });
@@ -1399,466 +1301,7 @@ loHangRoutes.get('/', async (c) => {
   return c.html(layout('Phiếu', html, user, 'lo-hang', { fluid: true }));
 });
 
-// ─── GET /create — Create Form ────────────────────────────────
-loHangRoutes.get('/create', async (c) => {
-  const user = c.get('user');
-  const perm = loHangPerm(c.get('perms'));
-
-  if (!perm.canCreateLo) {
-    return c.html(layout('Không có quyền', '<div class="text-center py-12 text-error">Bạn không có quyền tạo phiếu</div>', user, 'lo-hang'));
-  }
-
-  const khRes = await c.env.DB.prepare('SELECT id, ten, ma_kh FROM khach_hang ORDER BY ten').all();
-  const hangRes = await c.env.DB.prepare('SELECT id, ten FROM hang ORDER BY ten').all();
-  const cxRes = await c.env.DB.prepare(
-    `SELECT cx.id, t.ten as tuyen_ten, x.bien_so, cx.ngay_di
-     FROM chuyen_xe cx LEFT JOIN tuyen t ON cx.tuyen_id = t.id LEFT JOIN xe x ON cx.xe_id = x.id
-     ORDER BY cx.ngay_di DESC LIMIT 200`
-  ).all();
-  const nvRes = await c.env.DB.prepare(`SELECT id, ten FROM nhan_vien WHERE active = 1 ORDER BY ten`).all();
-
-  const khCombo = (khRes.results as {id:string;ten:string;ma_kh:string}[]).map(k =>
-    ({ value: k.id, label: `${k.ma_kh} - ${k.ten}` })
-  );
-  const hangCombo = (hangRes.results as {id:string;ten:string}[]).map(h =>
-    ({ value: h.id, label: h.ten })
-  );
-  const cxCombo = (cxRes.results as {id:string;tuyen_ten:string;bien_so:string;ngay_di:string}[]).map(cx =>
-    ({ value: cx.id, label: `${cx.id} | ${cx.tuyen_ten||'-'} | ${cx.bien_so||'-'} | ${cx.ngay_di||'-'}` })
-  );
-  const nvCombo = (nvRes.results as {id:string;ten:string}[]).map(nv =>
-    ({ value: nv.id, label: nv.ten })
-  );
-
-  let html = `<a href="/lo-hang" class="inline-flex items-center gap-1 text-primary hover:underline text-sm mb-4">
-    <iconify-icon icon="solar:arrow-left-linear"></iconify-icon> Quay lại danh sách
-  </a>`;
-
-  html += card({
-    title: 'Tạo phiếu mới',
-    class: 'w-full',
-    body: `<form id="createForm" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4" onsubmit="return createLo(event)">
-      ${formField('Chuyến xe', searchSelect({ name: 'chuyen_xe_id', id: 'chuyenSelect', emptyLabel: 'Chưa có chuyến (DK)', placeholder: 'Chọn chuyến...', options: cxCombo }))}
-      ${formField('Khách hàng', searchSelect({ name: 'khach_hang_id', required: true, emptyLabel: 'Chọn KH', placeholder: 'Chọn khách hàng...', options: khCombo }), { required: true })}
-      ${formField('Hãng', searchSelect({ name: 'hang_id', required: true, emptyLabel: 'Chọn hãng', placeholder: 'Chọn hãng...', options: hangCombo }), { required: true })}
-      ${formField('Số kiện', input({ type: 'number', name: 'so_kien', value: '1', min: '0', oninput: 'calcThanhTien()' }))}
-      ${formField('Đơn giá', input({ type: 'number', name: 'don_gia', value: '0', step: '0.01', oninput: 'calcThanhTien()' }))}
-      ${formField('Tiền tệ', searchSelect({ name: 'tien_te', value: 'PLN', placeholder: 'Tiền tệ', options: [{ value: 'PLN', label: 'PLN' }, { value: 'EUR', label: 'EUR' }, { value: 'USD', label: 'USD' }] }))}
-      ${formField('Thành tiền (tự tính)', input({ type: 'number', name: 'thanh_tien', value: '0', step: '0.01', class: 'bg-lightgray dark:bg-darkgray', readonly: true }))}
-      ${formField('Số tiền hàng', `<div class="flex gap-1.5 items-center min-w-0">
-        ${input({ type: 'number', name: 'so_tien_hang', value: '0', step: '0.01', class: 'min-w-0 flex-1' })}
-        ${searchSelect({
-          name: 'tien_te_th',
-          id: 'tien_te_th',
-          size: 'sm',
-          class: 'w-[4.25rem] shrink-0',
-          placeholder: 'TT',
-          options: [
-            { value: 'PLN', label: 'PLN' },
-            { value: 'EUR', label: 'EUR' },
-            { value: 'USD', label: 'USD' },
-          ],
-        })}
-      </div>`)}
-      ${formField('Giảm giá', input({ type: 'number', name: 'giam_gia', value: '0', step: '0.01', oninput: 'calcThanhTien()' }))}
-      ${formField('Người tạo', searchSelect({ name: 'nguoi_tao', emptyLabel: 'Chọn', placeholder: 'Người tạo...', options: nvCombo }))}
-      ${formField('Người thu', searchSelect({ name: 'nguoi_thu', emptyLabel: 'Chọn', placeholder: 'Người thu...', options: nvCombo }))}
-      ${formField('Ghi chú', input({ type: 'text', name: 'ly_do_thieu' }))}
-      <div class="col-span-1 sm:col-span-2 lg:col-span-3 xl:col-span-4 flex flex-wrap gap-2 pt-2">
-        ${btnPrimary('Tạo phiếu', { type: 'submit' })}
-        <a href="/lo-hang" class="btn-outline border-bordergray text-link dark:text-darklink inline-flex items-center px-4 py-2">Hủy</a>
-      </div>
-    </form>`,
-  });
-
-  html += `<script>
-  function calcThanhTien() {
-    const form = document.getElementById('createForm');
-    const soKien = Number(form.so_kien.value) || 0;
-    const donGia = Number(form.don_gia.value) || 0;
-    const giamGia = Number(form.giam_gia.value) || 0;
-    form.thanh_tien.value = Math.max(0, soKien * donGia - giamGia);
-  }
-  async function createLo(e) {
-    e.preventDefault();
-    const form = e.target;
-    const fd = new FormData(form);
-    const body = Object.fromEntries(fd.entries());
-    if (!body.khach_hang_id) { alert('Chọn khách hàng'); return false; }
-    if (!body.hang_id) { alert('Chọn hãng'); return false; }
-    body.so_kien = Number(body.so_kien) || 0;
-    body.don_gia = Number(body.don_gia) || 0;
-    body.thanh_tien = Number(body.thanh_tien) || 0;
-    body.so_tien_hang = Number(body.so_tien_hang) || 0;
-    body.giam_gia = Number(body.giam_gia) || 0;
-    body.da_tra_hang = 0;
-    const res = await fetch('/lo-hang/api/lo-hang', {
-      method: 'POST',
-      headers: {'Content-Type':'application/json'},
-      body: JSON.stringify(body)
-    });
-    if (res.ok) {
-      const data = await res.json();
-      window.location.href = data.id ? '/lo-hang/' + data.id : '/lo-hang?range=all';
-    }
-    else { const err = await res.json(); alert(err.error || 'Lỗi'); }
-    return false;
-  }
-  </script>`;
-
-  return c.html(layout('Tạo phiếu', html, user, 'lo-hang'));
-});
-
-// ─── GET /:id — Detail View ──────────────────────────────────
-loHangRoutes.get('/:id', async (c) => {
-  const user = c.get('user');
-  const id = c.req.param('id');
-  const perm = loHangPerm(c.get('perms'));
-
-  const lo = await c.env.DB.prepare(
-    `${LO_HANG_SQL} WHERE lh.id = ?`
-  ).bind(id).first<LoRow>();
-
-  if (!lo) {
-    return c.html(layout('Không tìm thấy', '<div class="text-center py-12 text-bodytext dark:text-darklink">Phiếu không tồn tại</div>', user, 'lo-hang'));
-  }
-
-  // Audit log
-  const auditRes = await c.env.DB.prepare(
-    `SELECT * FROM audit_log WHERE target = ? ORDER BY ngay DESC, gio DESC LIMIT 20`
-  ).bind(id).all();
-
-  // Related receipt slips
-  const phieuThuRes = await c.env.DB.prepare(
-    `SELECT pt.* FROM phieu_thu pt WHERE pt.lo_ids LIKE ? ORDER BY pt.ngay DESC`
-  ).bind(`%"${id}%"`).all();
-
-  // Fetch dropdown data for edit form
-  const khRes = await c.env.DB.prepare('SELECT id, ten, ma_kh FROM khach_hang ORDER BY ten').all();
-  const hangRes = await c.env.DB.prepare('SELECT id, ten FROM hang ORDER BY ten').all();
-  const cxRes = await c.env.DB.prepare(
-    `SELECT cx.id, t.ten as tuyen_ten, x.bien_so, cx.ngay_di
-     FROM chuyen_xe cx LEFT JOIN tuyen t ON cx.tuyen_id = t.id LEFT JOIN xe x ON cx.xe_id = x.id
-     ORDER BY cx.ngay_di DESC LIMIT 200`
-  ).all();
-  const nvRes = await c.env.DB.prepare(`SELECT id, ten FROM nhan_vien WHERE active = 1 ORDER BY ten`).all();
-
-  const khCombo = (khRes.results as {id:string;ten:string;ma_kh:string}[]).map(k =>
-    ({ value: k.id, label: `${k.ma_kh} - ${k.ten}` })
-  );
-  const hangCombo = (hangRes.results as {id:string;ten:string}[]).map(h =>
-    ({ value: h.id, label: h.ten })
-  );
-  const cxCombo = (cxRes.results as {id:string;tuyen_ten:string;bien_so:string;ngay_di:string}[]).map(cx =>
-    ({ value: cx.id, label: `${cx.id} | ${cx.tuyen_ten||'-'} | ${cx.bien_so||'-'} | ${cx.ngay_di||'-'}` })
-  );
-  const nvCombo = (nvRes.results as {id:string;ten:string}[]).map(nv =>
-    ({ value: nv.id, label: nv.ten })
-  );
-
-  const luuKho = lo.so_kien - lo.da_tra_hang;
-  const tienVT = lo.thanh_tien - (lo.giam_gia || 0);
-
-  // Detail layout — responsive wide: main + side stack on xl
-  let html = `<a href="/lo-hang" class="inline-flex items-center gap-1 text-primary hover:underline text-sm mb-4">
-    <iconify-icon icon="solar:arrow-left-linear"></iconify-icon> Quay lại danh sách
-  </a>`;
-
-  html += pageHeader(esc(lo.id), {
-    subtitle: `${lo.khach_hang_ten ? esc(lo.khach_hang_ten) : '\u2014'} \u00B7 ${lo.hang_ten ? esc(lo.hang_ten) : '\u2014'} \u00B7 ${lo.ngay_di ? fmtDate(lo.ngay_di) : '\u2014'}`,
-    actions: `
-      <div class="flex flex-wrap gap-2">
-        ${lo.tuyen_ten ? badge(esc(lo.tuyen_ten), 'primary') : ''}
-        ${lo.chuyen_xe_id ? badge(esc(lo.chuyen_xe_id), 'neutral') : badge('Chưa có chuyến', 'warning')}
-      </div>`,
-  });
-
-  html += `<div class="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-6">`;
-  html += kpiCard('Số kiện', String(lo.so_kien), { hintHtml: `${lo.da_tra_hang}/${lo.so_kien} đã trả`, icon: 'solar:box-bold-duotone', tone: 'primary' });
-  html += kpiCard('Tiền VT', `${fmtNum(tienVT)} ${lo.tien_te}`, { hintHtml: lo.giam_gia > 0 ? `Đã giảm ${fmtNum(lo.giam_gia)}` : undefined, icon: 'solar:wad-of-money-bold-duotone', tone: 'success' });
-  if (lo.so_tien_hang > 0)
-    html += kpiCard('Tiền hàng', `${fmtNum(lo.so_tien_hang)} ${lo.tien_te_th || lo.tien_te}`, { icon: 'solar:box-minimalistic-bold-duotone', tone: 'warning' });
-  html += kpiCard('Lưu kho', String(luuKho), { hintHtml: luuKho > 0 ? 'Chưa trả hết' : 'Đã trả hết', icon: 'solar:warehouse-bold-duotone', tone: luuKho > 0 ? 'warning' : 'success' });
-  html += `</div>`;
-
-  const infoBody = `
-    <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-x-8 gap-y-1 text-sm">
-      ${infoRow('Mã phiếu', `<strong>${esc(lo.id)}</strong>`)}
-      ${infoRow('Khách hàng', lo.khach_hang_ten ? `${esc(lo.khach_hang_ten)} (${esc(lo.ma_kh)})` : '\u2014')}
-      ${infoRow('Hãng giao', lo.hang_ten ? esc(lo.hang_ten) : '\u2014')}
-      ${lo.chuyen_xe_id ? infoRow('Chuyến xe', `${esc(lo.chuyen_xe_id)} \u00B7 ${esc(lo.so_xe||'?')} (${esc(lo.bien_so||'?')}) \u00B7 ${esc(lo.tuyen_ten||'\u2014')}`) : ''}
-      ${lo.chuyen_xe_id ? infoRow('Ngày đi \u2192 về', `${fmtDateFull(lo.ngay_di)} \u2192 ${fmtDateFull(lo.ngay_den)}`) : ''}
-      ${infoRow('Đơn giá', lo.don_gia > 0 ? `${fmtNum(lo.don_gia)} ${lo.tien_te} \u00D7 ${lo.so_kien} kiện = <strong>${fmtNum(lo.thanh_tien)} ${lo.tien_te}</strong>` : '<em class="text-bodytext dark:text-darklink">tổng</em>')}
-      ${lo.giam_gia > 0 ? infoRow('Giảm giá', `${fmtNum(lo.giam_gia)} ${lo.tien_te}`) : ''}
-      ${lo.ly_do_thieu ? infoRow('Lý do thiếu', `<span class="text-warning">${esc(lo.ly_do_thieu)}</span>`) : ''}
-      ${infoRow('Người tạo', lo.nguoi_tao_ten ? esc(lo.nguoi_tao_ten) : '\u2014')}
-      ${infoRow('Người thu', lo.nguoi_thu_ten ? esc(lo.nguoi_thu_ten) : '\u2014')}
-    </div>`;
-
-  html += card({ title: 'Thông tin phiếu', body: infoBody, class: 'mb-6' });
-
-  // Related receipt slips
-  const phieuThus = phieuThuRes.results as {id:string;ngay:string;dau_muc:string;loai_tien:string;kieu_qt:string;so_tien:number;tien_te:string;gio:string}[];
-  if (phieuThus.length > 0) {
-    let payRows = '';
-    phieuThus.forEach(p => {
-      const isTH = (p.loai_tien || 'vantai') === 'tienhang';
-      const tag = isTH ? badge('TH', 'warning') : badge('VT', 'primary');
-      payRows += `<tr class="border-b border-light-dark">
-        <td class="px-3 py-2">${esc(p.id)}</td>
-        <td class="px-3 py-2">${fmtDate(p.ngay)} ${p.gio||''}</td>
-        <td class="px-3 py-2">${tag} ${p.kieu_qt === 'ung' ? 'Ứng' : 'Trả hết'}</td>
-        <td class="px-3 py-2 text-right font-medium">${fmtNum(p.so_tien)} ${esc(p.tien_te)}</td>
-      </tr>`;
-    });
-    html += card({
-      title: `Lịch sử thanh toán (${phieuThus.length})`,
-      class: 'mb-6',
-      body: `<div class="overflow-x-auto -mx-[30px] px-[30px]"><table class="htql-table min-w-full text-sm">
-        <thead><tr class="border-b border-light-dark">
-          <th>Mã</th><th>Ngày</th><th>Loại</th><th class="text-right">Số tiền</th>
-        </tr></thead><tbody>${payRows}</tbody>
-      </table></div>`,
-    });
-  }
-
-  // Audit log
-  const audits = auditRes.results as {ngay:string;gio:string;nguoi_label:string;hanh_dong:string;chi_tiet:string}[];
-  if (audits.length > 0) {
-    let auditHtml = '<div class="max-h-64 overflow-y-auto space-y-1">';
-    audits.forEach(a => {
-      auditHtml += `<div class="text-xs py-1.5 border-b border-light-dark">${fmtDate(a.ngay)} ${a.gio||''} \u00B7 <strong class="text-primary">${esc(a.nguoi_label||'?')}</strong> \u00B7 ${esc(a.hanh_dong)} \u00B7 ${esc(a.chi_tiet||'')}</div>`;
-    });
-    auditHtml += '</div>';
-    html += card({ title: `Lịch sử thao tác (${audits.length})`, body: auditHtml, class: 'mb-6' });
-  }
-
-  // Edit form (collapsible)
-  if (perm.canEdit) {
-    html += card({
-      title: 'Sửa phiếu',
-      class: 'mb-6',
-      actions: `<button type="button" onclick="document.getElementById('editForm').classList.toggle('hidden')" class="text-sm text-primary hover:underline cursor-pointer inline-flex items-center gap-1">
-        <iconify-icon icon="solar:pen-linear"></iconify-icon> Hiện / ẩn form
-      </button>`,
-      body: `<form id="editForm" class="hidden grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4" onsubmit="return saveEdit(event)">
-        <input type="hidden" name="id" value="${esc(lo.id)}">
-        ${formField('Khách hàng', searchSelect({ name: 'khach_hang_id', emptyLabel: 'Chọn KH', placeholder: 'Chọn khách hàng...', value: lo.khach_hang_id || '', options: khCombo }))}
-        ${formField('Hãng', searchSelect({ name: 'hang_id', emptyLabel: 'Chọn hãng', placeholder: 'Chọn hãng...', value: lo.hang_id || '', options: hangCombo }))}
-        ${formField('Chuyến xe', searchSelect({ name: 'chuyen_xe_id', emptyLabel: 'Chọn chuyến', placeholder: 'Chọn chuyến...', value: lo.chuyen_xe_id || '', options: cxCombo }))}
-        ${formField('Số kiện', input({ type: 'number', name: 'so_kien', value: String(lo.so_kien), min: '0' }))}
-        ${formField('Đã trả hàng', input({ type: 'number', name: 'da_tra_hang', value: String(lo.da_tra_hang), min: '0' }))}
-        ${formField('Đơn giá', input({ type: 'number', name: 'don_gia', value: String(lo.don_gia), step: '0.01' }))}
-        ${formField('Tiền tệ', searchSelect({
-          name: 'tien_te', value: lo.tien_te || 'PLN', placeholder: 'Tiền tệ',
-          options: [{ value: 'PLN', label: 'PLN' }, { value: 'EUR', label: 'EUR' }, { value: 'USD', label: 'USD' }],
-        }))}
-        ${formField('Thành tiền', input({ type: 'number', name: 'thanh_tien', value: String(lo.thanh_tien), step: '0.01' }))}
-        ${perm.canEditTienHang ? formField('Số tiền hàng', input({ type: 'number', name: 'so_tien_hang', value: String(lo.so_tien_hang), step: '0.01' })) : ''}
-        ${formField('Giảm giá', input({ type: 'number', name: 'giam_gia', value: String(lo.giam_gia), step: '0.01' }))}
-        ${formField('Người tạo', searchSelect({ name: 'nguoi_tao', emptyLabel: 'Chọn', placeholder: 'Người tạo...', value: lo.nguoi_tao || '', options: nvCombo }))}
-        ${formField('Người thu', searchSelect({ name: 'nguoi_thu', emptyLabel: 'Chọn', placeholder: 'Người thu...', value: lo.nguoi_thu || '', options: nvCombo }))}
-        <div class="col-span-1 sm:col-span-2 lg:col-span-3 xl:col-span-4">
-          ${formField('Lý do thiếu / Ghi chú', input({ type: 'text', name: 'ly_do_thieu', value: esc(lo.ly_do_thieu) }))}
-        </div>
-        <div class="col-span-1 sm:col-span-2 lg:col-span-3 xl:col-span-4 flex flex-wrap gap-2">
-          ${btnPrimary('Lưu thay đổi', { type: 'submit' })}
-          ${perm.canDelete ? btnDanger('Xoá phiếu', { onclick: `deleteLo('${esc(lo.id)}')` }) : ''}
-        </div>
-      </form>`,
-    });
-  }
-
-  html += `<script>
-  async function saveEdit(e) {
-    e.preventDefault();
-    const form = e.target;
-    const fd = new FormData(form);
-    const body = Object.fromEntries(fd.entries());
-    body.so_kien = Number(body.so_kien) || 0;
-    body.da_tra_hang = Number(body.da_tra_hang) || 0;
-    body.don_gia = Number(body.don_gia) || 0;
-    body.thanh_tien = Number(body.thanh_tien) || 0;
-    body.so_tien_hang = Number(body.so_tien_hang) || 0;
-    body.giam_gia = Number(body.giam_gia) || 0;
-    const res = await fetch('/lo-hang/api/lo-hang/' + body.id, {
-      method: 'PUT',
-      headers: {'Content-Type':'application/json'},
-      body: JSON.stringify(body)
-    });
-    if (res.ok) { location.reload(); } else { const err = await res.json(); alert(err.error || 'Lỗi'); }
-    return false;
-  }
-  async function deleteLo(id) {
-    if (!confirm('Xoá phiếu ' + id + '?')) return;
-    const res = await fetch('/lo-hang/api/lo-hang/' + id, { method: 'DELETE' });
-    if (res.ok) { window.location.href = '/lo-hang'; } else { const err = await res.json(); alert(err.error || 'Lỗi'); }
-  }
-  </script>`;
-
-  return c.html(layout('Phiếu: ' + id, html, user, 'lo-hang'));
-});
-
-// ─── POST /api/lo-hang — Create ──────────────────────────────
-loHangRoutes.post('/api/lo-hang', async (c) => {
-  const user = c.get('user');
-  const body = await c.req.json<{
-    chuyen_xe_id: string;
-    khach_hang_id: string;
-    hang_id: string;
-    so_kien: number;
-    don_gia: number;
-    tien_te: string;
-    thanh_tien: number;
-    so_tien_hang: number;
-    giam_gia: number;
-    nguoi_tao: string;
-    nguoi_thu: string;
-    ly_do_thieu: string;
-    tien_te_th?: string;
-  }>();
-
-  const khachHangId = (body.khach_hang_id || '').trim();
-  const hangId = (body.hang_id || '').trim();
-  if (!khachHangId) return c.json({ error: 'Chọn khách hàng' }, 400);
-  if (!hangId) return c.json({ error: 'Chọn hãng' }, 400);
-
-  const khOk = await c.env.DB.prepare('SELECT id FROM khach_hang WHERE id=?').bind(khachHangId).first();
-  if (!khOk) return c.json({ error: 'Khách hàng không tồn tại' }, 400);
-  const hangOk = await c.env.DB.prepare('SELECT id FROM hang WHERE id=?').bind(hangId).first();
-  if (!hangOk) return c.json({ error: 'Hãng không tồn tại' }, 400);
-
-  // Generate ma
-  let id: string;
-  if (body.chuyen_xe_id) {
-    // Count existing lo in this chuyen
-    const countRes = await c.env.DB.prepare(
-      `SELECT id FROM lo_hang WHERE chuyen_xe_id = ? ORDER BY id DESC LIMIT 1`
-    ).bind(body.chuyen_xe_id).first<{id: string}>();
-
-    let seq = 1;
-    if (countRes?.id) {
-      const parts = countRes.id.split('-');
-      seq = (parseInt(parts[parts.length - 1]) || 0) + 1;
-    }
-    id = `${body.chuyen_xe_id}-${String(seq).padStart(3, '0')}`;
-  } else {
-    // DK prefix
-    const today = new Date();
-    const dateStr = String(today.getFullYear()).slice(-2) +
-      String(today.getMonth() + 1).padStart(2, '0') +
-      String(today.getDate()).padStart(2, '0');
-    const countRes = await c.env.DB.prepare(
-      `SELECT id FROM lo_hang WHERE id LIKE ? ORDER BY id DESC LIMIT 1`
-    ).bind(`DK${dateStr}-%`).first<{id: string}>();
-
-    let seq = 1;
-    if (countRes?.id) {
-      const parts = countRes.id.split('-');
-      seq = (parseInt(parts[parts.length - 1]) || 0) + 1;
-    }
-    id = `DK${dateStr}-${String(seq).padStart(3, '0')}`;
-  }
-
-  await c.env.DB.prepare(
-    `INSERT INTO lo_hang (id, chuyen_xe_id, khach_hang_id, hang_id, so_kien, da_tra_hang,
-     ly_do_thieu, don_gia, tien_te, thanh_tien, so_tien_hang, giam_gia, nguoi_tao, nguoi_thu, tien_te_th)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-  ).bind(
-    id,
-    body.chuyen_xe_id || '',
-    khachHangId,
-    hangId,
-    body.so_kien || 0,
-    0,
-    body.ly_do_thieu || '',
-    body.don_gia || 0,
-    body.tien_te || 'PLN',
-    body.thanh_tien || 0,
-    body.so_tien_hang || 0,
-    body.giam_gia || 0,
-    body.nguoi_tao || '',
-    body.nguoi_thu || '',
-    body.tien_te_th || body.tien_te || 'PLN'
-  ).run();
-
-  // Audit log
-  await c.env.DB.prepare(
-    `INSERT INTO audit_log (id, ngay, gio, nguoi, nguoi_label, hanh_dong, target, chi_tiet)
-     VALUES (?, date('now'), strftime('%H:%M','now'), ?, ?, 'Tạo phiếu', ?, '')`
-  ).bind(
-    `AL-${Date.now()}`,
-    user.role,
-    user.display_name,
-    id
-  ).run();
-
-  return c.json({ id }, 201);
-});
-
-// ─── PUT /api/lo-hang/:id — Update ───────────────────────────
-loHangRoutes.put('/api/lo-hang/:id', async (c) => {
-  const user = c.get('user');
-  const id = c.req.param('id');
-  const body = await c.req.json<{
-    chuyen_xe_id: string;
-    khach_hang_id: string;
-    hang_id: string;
-    so_kien: number;
-    da_tra_hang: number;
-    ly_do_thieu: string;
-    don_gia: number;
-    tien_te: string;
-    thanh_tien: number;
-    so_tien_hang: number;
-    giam_gia: number;
-    nguoi_tao: string;
-    nguoi_thu: string;
-  }>();
-
-  const khachHangId = (body.khach_hang_id || '').trim();
-  const hangId = (body.hang_id || '').trim();
-  if (!khachHangId) return c.json({ error: 'Chọn khách hàng' }, 400);
-  if (!hangId) return c.json({ error: 'Chọn hãng' }, 400);
-
-  await c.env.DB.prepare(
-    `UPDATE lo_hang SET
-      chuyen_xe_id=?, khach_hang_id=?, hang_id=?, so_kien=?, da_tra_hang=?,
-      ly_do_thieu=?, don_gia=?, tien_te=?, thanh_tien=?, so_tien_hang=?,
-      giam_gia=?, nguoi_tao=?, nguoi_thu=?,
-      updated_at=datetime('now')
-     WHERE id=?`
-  ).bind(
-    body.chuyen_xe_id || '',
-    khachHangId,
-    hangId,
-    body.so_kien || 0,
-    body.da_tra_hang || 0,
-    body.ly_do_thieu || '',
-    body.don_gia || 0,
-    body.tien_te || 'PLN',
-    body.thanh_tien || 0,
-    body.so_tien_hang || 0,
-    body.giam_gia || 0,
-    body.nguoi_tao || '',
-    body.nguoi_thu || '',
-    id
-  ).run();
-
-  // Audit log
-  await c.env.DB.prepare(
-    `INSERT INTO audit_log (id, ngay, gio, nguoi, nguoi_label, hanh_dong, target, chi_tiet)
-     VALUES (?, date('now'), strftime('%H:%M','now'), ?, ?, 'Sửa phiếu', ?, ?)`
-  ).bind(
-    `AL-${Date.now()}`,
-    user.role,
-    user.display_name,
-    id,
-    `Sửa: so_kien=${body.so_kien}, don_gia=${body.don_gia}, thanh_tien=${body.thanh_tien}`
-  ).run();
-
-  return c.json({ success: true });
-});
+loHangRoutes.route('/', loHangFormRoutes);
 
 // ─── DELETE /api/lo-hang/:id — Delete ────────────────────────
 loHangRoutes.delete('/api/lo-hang/:id', async (c) => {
@@ -1934,7 +1377,7 @@ loHangRoutes.post('/api/lo-hang/bulk', async (c) => {
     if (!ch) return c.json({ error: 'Chuyến đích không tồn tại' }, 400);
     let changed = 0;
     for (const id of ids) {
-      const lo = await c.env.DB.prepare('SELECT chuyen_xe_id FROM lo_hang WHERE id=?').bind(id).first<{ chuyen_xe_id: string }>();
+      const lo = await c.env.DB.prepare("SELECT chuyen_xe_id FROM lo_hang WHERE id=? AND loai_phieu='hang'").bind(id).first<{ chuyen_xe_id: string }>();
       if (!lo) continue;
       // Build new ID: tail after the last '-' of the old trip (customer code / seq), append to new trip
       let newId = id;
@@ -1965,9 +1408,11 @@ loHangRoutes.post('/api/lo-hang/bulk', async (c) => {
       const newId = `${id}-COPY${Date.now().toString().slice(-4)}`;
       await c.env.DB.prepare(
         `INSERT INTO lo_hang (id, chuyen_xe_id, khach_hang_id, hang_id, so_kien, da_tra_hang,
-         ly_do_thieu, don_gia, tien_te, thanh_tien, so_tien_hang, giam_gia, nguoi_tao, nguoi_thu, created_at, updated_at)
+         ly_do_thieu, don_gia, tien_te, thanh_tien, so_tien_hang, tien_te_th, giam_gia, nguoi_tao, nguoi_thu,
+         loai_phieu, ngay, dau_muc, gia_goc, tien_te_goc, doi_tac_vt_id, created_at, updated_at)
          SELECT ?, chuyen_xe_id, khach_hang_id, hang_id, so_kien, da_tra_hang,
-         ly_do_thieu, don_gia, tien_te, thanh_tien, so_tien_hang, giam_gia, nguoi_tao, nguoi_thu, ${now}, ${now}
+         ly_do_thieu, don_gia, tien_te, thanh_tien, so_tien_hang, tien_te_th, giam_gia, nguoi_tao, nguoi_thu,
+         loai_phieu, ngay, dau_muc, gia_goc, tien_te_goc, doi_tac_vt_id, ${now}, ${now}
          FROM lo_hang WHERE id=?`
       ).bind(newId, id).run();
       created++;
@@ -2022,45 +1467,25 @@ loHangRoutes.post('/api/lo-hang/bulk-thanh-toan', async (c) => {
   const wantVT = loaiTien === 'vantai' || loaiTien === 'ca-hai';
   const wantTH = loaiTien === 'tienhang' || loaiTien === 'ca-hai';
 
-  // Load selected receipt details (including category from route)
-  const placeholders = ids.map(() => '?').join(',');
-  const { results: lots } = await c.env.DB.prepare(
-    `SELECT lh.id, lh.khach_hang_id, lh.thanh_tien, lh.giam_gia, lh.tien_te,
-            lh.so_tien_hang, lh.tien_te_th, t.dau_muc_group
-     FROM lo_hang lh
-     LEFT JOIN chuyen_xe cx ON lh.chuyen_xe_id = cx.id
-     LEFT JOIN tuyen t ON cx.tuyen_id = t.id
-     WHERE lh.id IN (${placeholders})`
-  ).bind(...ids).all<Record<string, unknown>>();
+  const ledger = await loadLedger(c.env.DB);
 
-  // Group by customer + category + currency + amount type
+  // Group by customer + category + currency + amount type; only what is still owed.
   type Grp = { khId: string; dauMuc: string; tte: string; loai: 'vantai' | 'tienhang'; tong: number; loIds: string[] };
   const groups = new Map<string, Grp>();
-  for (const lo of lots) {
-    const khId = String(lo.khach_hang_id);
-    const dmg = String(lo.dau_muc_group || 'khac') as DauMucGroup;
-    const dauMuc = DM_GROUP_LABEL[dmg] || 'Vận tải khác';
-    if (wantVT) {
-      const tt = Number(lo.thanh_tien) - Number(lo.giam_gia || 0);
-      if (tt > 0) {
-        const tte = String(lo.tien_te || 'PLN');
-        const key = `${khId}|${dauMuc}|${tte}|vantai`;
-        if (!groups.has(key)) groups.set(key, { khId, dauMuc, tte, loai: 'vantai', tong: 0, loIds: [] });
-        const g = groups.get(key)!;
-        g.tong += tt;
-        g.loIds.push(String(lo.id));
-      }
-    }
-    if (wantTH) {
-      const th = Number(lo.so_tien_hang || 0);
-      if (th > 0) {
-        const tte = String(lo.tien_te_th || lo.tien_te || 'PLN');
-        const key = `${khId}|${dauMuc}|${tte}|tienhang`;
-        if (!groups.has(key)) groups.set(key, { khId, dauMuc, tte, loai: 'tienhang', tong: 0, loIds: [] });
-        const g = groups.get(key)!;
-        g.tong += th;
-        g.loIds.push(String(lo.id));
-      }
+  for (const id of ids) {
+    const lo = ledger.lotById.get(id);
+    if (!lo) continue;
+    for (const loai of [wantVT ? 'vantai' : null, wantTH ? 'tienhang' : null] as const) {
+      if (!loai) continue;
+      const amount = remainingOf(lo, loai);
+      if (amount <= 0) continue;
+      const tte = tteOf(lo, loai);
+      const dauMuc = loai === 'tienhang' ? DAU_MUC_TIEN_HANG : lo.dauMuc;
+      const key = `${lo.khId}|${dauMuc}|${tte}|${loai}`;
+      if (!groups.has(key)) groups.set(key, { khId: lo.khId, dauMuc, tte, loai, tong: 0, loIds: [] });
+      const g = groups.get(key)!;
+      g.tong += amount;
+      g.loIds.push(id);
     }
   }
 
@@ -2269,7 +1694,13 @@ loHangRoutes.post('/api/import/confirm', async (c) => {
       hangNameToId.set('(không hãng)', 'H-NONE');
     }
 
+    const moneyDates = new Map((body.newChuyens || []).map((ch) => [ch.id, ch]));
+    const dauMucByTuyen = await db
+      .prepare('SELECT t.id, m.ten FROM tuyen t JOIN dau_muc m ON m.nhom_id = t.dau_muc_group')
+      .all<{ id: string; ten: string }>();
+
     for (const ch of body.newChuyens || []) {
+      if (ch.id.endsWith('-NT')) continue;
       const xeKey = (ch.so_xe || '').trim().toLowerCase().replace(/\s+/g, ' ');
       const xeId = ch.xe_id || (xeKey ? xeKeyToId.get(xeKey) : '') || '';
       if (!xeId || !ch.tuyen_id) continue;
@@ -2298,8 +1729,13 @@ loHangRoutes.post('/api/import/confirm', async (c) => {
         continue;
       }
 
+      const isMoney = !p.so_kien;
+      const moneyTrip = isMoney ? moneyDates.get(p.chuyen_xe_id) : undefined;
+
       let loId: string;
-      if (p._loId) {
+      if (isMoney) {
+        loId = await nextSlipId(db, `TT${todayStr().slice(2).replace(/-/g, '')}`);
+      } else if (p._loId) {
         // Pre-assigned receipt ID (awaiting-vehicle trip): F260526-CX-003
         loId = p._loId;
       } else if (p.chuyen_xe_id) {
@@ -2330,13 +1766,13 @@ loHangRoutes.post('/api/import/confirm', async (c) => {
 
       await db.prepare(
         `INSERT OR IGNORE INTO lo_hang (id, chuyen_xe_id, khach_hang_id, hang_id, so_kien, da_tra_hang,
-         ly_do_thieu, don_gia, tien_te, thanh_tien, so_tien_hang, giam_gia, nguoi_tao, nguoi_thu, tien_te_th, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+         ly_do_thieu, don_gia, tien_te, thanh_tien, so_tien_hang, giam_gia, nguoi_tao, nguoi_thu, tien_te_th, created_at, updated_at, loai_phieu, ngay, dau_muc)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       ).bind(
         loId,
-        p.chuyen_xe_id || '',
+        isMoney ? '' : p.chuyen_xe_id || '',
         khId,
-        hangId,
+        isMoney ? '' : hangId,
         p.so_kien,
         p.da_tra_hang,
         p.ly_do_thieu || '',
@@ -2350,6 +1786,9 @@ loHangRoutes.post('/api/import/confirm', async (c) => {
         p.tien_te_th || p.tien_te || 'PLN',
         now,
         now,
+        isMoney ? 'tien' : 'hang',
+        isMoney ? moneyTrip?.ngay_di || todayStr() : '',
+        isMoney ? dauMucByTuyen.results.find((t) => t.id === moneyTrip?.tuyen_id)?.ten || '' : '',
       ).run();
       imported++;
     }
@@ -2382,13 +1821,6 @@ function buildGridUrl(c: { req: { url: string } }, overrides: Record<string, str
   return `${url.pathname}?${params.toString()}`;
 }
 
-function buildFilterUrl(c: { req: { url: string } }, col: string): string {
-  // Build a URL that sets fc/fv but we can't resolve the value server-side without knowing which lo
-  // This creates a filter page URL; actual filtering requires clicking a value in the dropdown
-  // For column headers, link to same page with fc=col (will show filter UI via JS or just set the param)
-  return buildGridUrl(c, { fc: col });
-}
-
 function tuyenColor(mau: string | null | undefined): string {
   switch(mau) {
     case 'red': return '#fee2e2';
@@ -2399,11 +1831,4 @@ function tuyenColor(mau: string | null | undefined): string {
     case 'orange': return '#ffedd5';
     default: return '#f3f4f6';
   }
-}
-
-function infoRow(key: string, val: string): string {
-  return `<div class="flex justify-between gap-3 py-1.5 border-b border-light-dark last:border-0">
-    <span class="text-bodytext dark:text-darklink shrink-0">${key}</span>
-    <span class="text-dark dark:text-white text-right">${val}</span>
-  </div>`;
 }

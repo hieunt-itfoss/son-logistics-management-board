@@ -95,7 +95,15 @@ const BACKUP_TABLES = [
   "users",
   "cham_cong",
   "audit_log",
+  "dau_muc_nhom",
+  "dau_muc",
+  "user_prefs",
+  "anh_goc",
+  "ten_goi_tat",
 ];
+
+/** Settings survive a data reset and are only replaced by a backup that carries them. */
+const CONFIG_TABLES = ["dau_muc_nhom", "dau_muc", "user_prefs"];
 
 const RESTORE_DELETE_ORDER = [
   "audit_log",
@@ -112,6 +120,8 @@ const RESTORE_DELETE_ORDER = [
   "khach_hang",
   "cty_van_tai",
   "nhan_vien",
+  "anh_goc",
+  "ten_goi_tat",
 ];
 
 managerRoutes.get("/", async (c) => {
@@ -1046,8 +1056,14 @@ managerRoutes.post("/api/import-backup", async (c) => {
   for (const t of RESTORE_DELETE_ORDER) {
     await db.prepare(`DELETE FROM ${t}`).run();
   }
+  for (const t of CONFIG_TABLES) {
+    if (Array.isArray(data[t])) await db.prepare(`DELETE FROM ${t}`).run();
+  }
 
   const insertOrder = [
+    ...CONFIG_TABLES,
+    "anh_goc",
+    "ten_goi_tat",
     "users",
     "nhan_vien",
     "cty_van_tai",

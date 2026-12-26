@@ -173,6 +173,10 @@ tuyenRoutes.post('/api/dau-muc-group', async (c) => {
   await c.env.DB.prepare(
     'INSERT INTO dau_muc_nhom (id, ten, tien_to, mau) VALUES (?, ?, ?, ?)'
   ).bind(id, ten, tienTo, mau).run();
+  await c.env.DB.prepare(
+    `INSERT INTO dau_muc (id, ten, nhom_id) VALUES (?, ?, ?)
+     ON CONFLICT(ten) DO UPDATE SET nhom_id = excluded.nhom_id`
+  ).bind(`DM-${id}`, ten, id).run();
 
   return c.json({ id, ten, tien_to: tienTo, mau }, 201);
 });

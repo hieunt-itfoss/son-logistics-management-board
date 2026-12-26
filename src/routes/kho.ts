@@ -1,4 +1,5 @@
 import { Hono } from 'hono';
+import { DAU_MUC_PHI_KHO } from '../utils/dau-muc';
 import type { Env, AppVariables } from '../types';
 import { layout } from '../utils/layout';
 import {
@@ -185,8 +186,8 @@ khoRoutes.get('/', async (c) => {
         body: `<form id="khoForm" class="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <input type="hidden" name="id" id="khoId">
         ${formGroup('Tổng kiện', input({ type: 'text', id: 'khoTongKien', disabled: true }))}
-        ${formGroup('Đã trả (trước)', input({ type: 'text', id: 'khoDaTraCu', disabled: true }))}
-        ${formGroup('Đã trả (mới)', input({ type: 'number', name: 'da_tra_hang', id: 'khoDaTraMoi', required: true }))}
+        ${formGroup('Đã trả hàng (trước)', input({ type: 'text', id: 'khoDaTraCu', disabled: true }))}
+        ${formGroup('Đã trả hàng (mới)', input({ type: 'number', name: 'da_tra_hang', id: 'khoDaTraMoi', required: true }))}
         <div class="sm:col-span-3">${formGroup('Lý do thiếu (nếu có)', input({ type: 'text', name: 'ly_do_thieu', id: 'khoLyDo' }))}</div>
         <div class="sm:col-span-3 flex gap-2">
           ${btnPrimary('Lưu', { type: 'submit' })}
@@ -242,7 +243,7 @@ khoRoutes.get('/', async (c) => {
 
     async function bulkXuatKho() {
       if (selectedKho.size === 0) return;
-      if (!confirm('Đánh dấu ' + selectedKho.size + ' phiếu = đã trả hết hàng?')) return;
+      if (!confirm('Đánh dấu ' + selectedKho.size + ' phiếu = đã trả hàng đủ?')) return;
       const ids = Array.from(selectedKho);
       const res = await fetch('/kho/api/kho/bulk-xuat', {
         method: 'POST',
@@ -407,7 +408,7 @@ khoRoutes.post('/api/kho/bulk-tinh-phi', async (c) => {
       `INSERT INTO phieu_thu (id, ngay, khach_hang_id, dau_muc, kieu_qt, loai_tien, lo_ids, so_tien, tien_te, hinh_thuc, ghi_chu, nguoi_nhap, gio)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).bind(
-      ptId, todayStr, khId, 'Vận tải Balan', 'trahet', 'vantai',
+      ptId, todayStr, khId, DAU_MUC_PHI_KHO, 'trahet', 'vantai',
       JSON.stringify(d.lots), d.tong, 'PLN', 'CK',
       `Phí lưu kho ${d.lots.length} phiếu × ${donGia} PLN/kiện/ngày`,
       user.display_name,

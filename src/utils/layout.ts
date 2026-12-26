@@ -66,6 +66,27 @@ const ALL_NAV_ITEMS = [
     roles: ["admin", "ketoanTruong", "ketoanVien", "nhanvien"],
   },
   {
+    label: "Báo cáo",
+    href: "/bao-cao",
+    icon: "solar:chart-square-linear",
+    id: "bao-cao",
+    roles: ["admin", "ketoanTruong", "ketoanVien", "nhanvien"],
+  },
+  {
+    label: "Nhập AI",
+    href: "/nhap-ai",
+    icon: "solar:magic-stick-3-linear",
+    id: "nhap-ai",
+    roles: ["admin", "ketoanTruong", "ketoanVien", "nhanvien"],
+  },
+  {
+    label: "Đầu mục",
+    href: "/dau-muc",
+    icon: "solar:list-check-linear",
+    id: "dau-muc",
+    roles: ["admin"],
+  },
+  {
     label: "Công cụ",
     href: "/cong-cu",
     icon: "solar:settings-linear",
