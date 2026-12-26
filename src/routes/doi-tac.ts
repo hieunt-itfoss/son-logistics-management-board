@@ -221,20 +221,23 @@ async function renderKhachList(db: D1Database, sort: string, search: string, lin
 
   const rows = list.map((r) => {
     const { kh, sum } = r;
-    for (const [t, v] of Object.entries(r.net)) addCcy(tNet, t, v);
+    // The accrued storage fee counts towards what the customer is asked to pay.
+    const total: CcyMap = { ...r.net };
+    if (r.phiKho) addCcy(total, 'PLN', r.phiKho);
+    for (const [t, v] of Object.entries(total)) addCcy(tNet, t, v);
     for (const [t, v] of Object.entries(r.owedVT)) addCcy(tVT, t, v);
     for (const [t, v] of Object.entries(r.owedTH)) addCcy(tTH, t, v);
     for (const [t, v] of Object.entries(sum.credit)) addCcy(tCredit, t, v);
     tPhiKho += r.phiKho;
-    const dsData = { ten: kh.ten, ma: kh.ma_kh, sdt: kh.sdt || '', noVT: r.owedVT, noTH: r.owedTH, phiKho: r.phiKho, tong: r.net };
-    const owes = Object.values(r.net).some((v) => v > 0);
+    const dsData = { ten: kh.ten, ma: kh.ma_kh, sdt: kh.sdt || '', noVT: r.owedVT, noTH: r.owedTH, phiKho: r.phiKho, tong: total };
+    const owes = Object.values(total).some((v) => v > 0);
     return `<tr>
       <td><input type="checkbox" class="kh-check rounded border-bordergray" value="${esc(kh.id)}" data-ds="${esc(JSON.stringify(dsData))}"></td>
       <td class="font-mono">${esc(kh.ma_kh)}</td>
       <td class="whitespace-nowrap">${links.kh(kh.id, kh.ten)}</td>
       <td class="whitespace-nowrap">${links.dauMuc(r.dauMuc)}</td>
       <td>${ratingChip(rating(kh.danh_gia_manual, sum.maxOverdue))}</td>
-      <td class="htql-num font-semibold ${owes ? 'text-error' : ''}" data-sort="${r.net.PLN || 0}">${ccyLines(r.net)}</td>
+      <td class="htql-num font-semibold ${owes ? 'text-error' : ''}" data-sort="${total.PLN || 0}">${ccyLines(total)}</td>
       <td class="htql-num">${ccyLines(r.owedVT)}</td>
       <td class="htql-num">${ccyLines(r.owedTH)}</td>
       <td class="htql-num">${ccyLines(sum.credit)}</td>
