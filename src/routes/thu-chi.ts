@@ -12,6 +12,7 @@ import { loadLedger, remainingOf, summarizeCustomer } from '../utils/ledger';
 import { loadRecoverables, parseIds } from './thu-chi-common';
 import { phieuThuRoutes } from './thu-chi-phieu-thu';
 import { phieuChiRoutes } from './thu-chi-phieu-chi';
+import { isLegacyFeeReceipt } from '../utils/storage-fee';
 
 export const thuChiRoutes = new Hono<{ Bindings: Env; Variables: AppVariables }>();
 
@@ -538,7 +539,7 @@ thuChiRoutes.get('/doi-soat/:khachId', async (c) => {
     .join('');
   const payRows = pays
     .map(
-      (p) => `<tr><td data-sort="${p.ngay}">${fmtDay(p.ngay)}</td><td>${esc(p.dauMuc)}</td><td>${p.phieuChiId ? 'Thu hồi' : p.kieuQt === 'ung' ? 'Ứng' : p.loai === 'tienhang' ? 'Tiền hàng' : 'Vận tải'}</td><td class="htql-num">${fmtNum(p.soTien)} ${esc(p.tte)}</td><td class="htql-num">${p.giamTru ? `${fmtNum(p.giamTru)} ${esc(p.tte)}` : '—'}</td></tr>`,
+      (p) => `<tr><td data-sort="${p.ngay}">${fmtDay(p.ngay)}</td><td>${esc(p.dauMuc)}</td><td>${isLegacyFeeReceipt(p) ? 'Phí lưu kho (đã thu)' : p.phieuChiId ? 'Thu hồi' : p.kieuQt === 'ung' ? 'Ứng' : p.loai === 'tienhang' ? 'Tiền hàng' : 'Vận tải'}</td><td class="htql-num">${fmtNum(p.soTien)} ${esc(p.tte)}</td><td class="htql-num">${p.giamTru ? `${fmtNum(p.giamTru)} ${esc(p.tte)}` : '—'}</td></tr>`,
     )
     .join('');
 

@@ -520,7 +520,7 @@ export async function nextSlipId(db: D1Database, prefix: string): Promise<string
   return `${prefix}-${String(seq).padStart(3, '0')}`;
 }
 
-async function audit(db: D1Database, user: { role: string; display_name: string }, action: string, target: string, detail: string) {
+export async function audit(db: D1Database, user: { role: string; display_name: string }, action: string, target: string, detail: string) {
   await db
     .prepare(
       `INSERT INTO audit_log (id, ngay, gio, nguoi, nguoi_label, hanh_dong, target, chi_tiet)

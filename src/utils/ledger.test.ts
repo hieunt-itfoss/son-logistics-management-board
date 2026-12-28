@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { allocate, allocateCarrier, summarize, toLedgerLot, toReceipt, type Payable } from './ledger';
 import { balanceBefore } from './finance';
 import { applyPrice, matchName, parseAmount } from './nhap';
+import { billedThrough, unbilledDays } from './storage-fee';
 
 type LotRow = Parameters<typeof toLedgerLot>[0];
 type ReceiptRow = Parameters<typeof toReceipt>[0];
@@ -107,5 +108,36 @@ describe('import helpers', () => {
     const lotDraft = { nguoiGui: '', nguoiNhan: '', soKien: 3, donGia: 0, tienVT: 0, tte: 'PLN', tienHang: 0, tteTH: 'EUR', ghiChu: '' };
     expect(applyPrice(lotDraft, [30])).toMatchObject({ donGia: 30, tienVT: 90, warn: '' });
     expect(applyPrice({ ...lotDraft, donGia: 20 }, [17, 30]).warn).not.toBe('');
+  });
+});
+
+describe('storage fees', () => {
+  const legacyNote = 'Phí lưu kho 1 phiếu × 5 PLN/kiện/ngày';
+  const charge = (id: string) =>
+    lot(id, 300, { loai_phieu: 'tien', lot_dau_muc: 'Phí lưu kho', so_kien: 0, phi_kho_lo_id: 'L1', phi_kho_den: '2026-03-10' });
+
+  it('does not let a receipt from the old billing button settle transport debt', () => {
+    const lots = [lot('L1', 1000)];
+    const old = receipt('PT-OLD', 500, { dau_muc: 'Vận tải Balan', lo_ids: '["L1"]', ghi_chu: legacyNote });
+    allocate(lots, [old], TRANSPORT);
+    expect(summarize(lots, [old]).net).toEqual({ PLN: 1000 });
+  });
+
+  it('counts a charge as debt and pays it through a normal receipt', () => {
+    const lots = [lot('L1', 1000), charge('PK1')];
+    expect(summarize(lots, []).net).toEqual({ PLN: 1300 });
+    const listed = receipt('PT-1', 100, { dau_muc: 'Phí lưu kho', lo_ids: '["PK1"]' });
+    const unlisted = receipt('PT-2', 250, { dau_muc: 'Phí lưu kho' });
+    allocate(lots, [listed, unlisted], TRANSPORT);
+    expect([lots[0].paidVT, lots[1].paidVT]).toEqual([0, 300]);
+    expect(unlisted.du).toBe(50);
+  });
+
+  it('bills only the days after the last charge or old receipt', () => {
+    const goods = lot('L1', 1000, { ngay_den: '2026-03-01' });
+    const old = receipt('PT-OLD', 500, { ngay: '2026-03-05', lo_ids: '["L1"]', ghi_chu: legacyNote });
+    expect(unbilledDays(goods, billedThrough({ lots: [goods], receipts: [] }), '2026-03-12')).toBe(11);
+    expect(unbilledDays(goods, billedThrough({ lots: [goods], receipts: [old] }), '2026-03-12')).toBe(7);
+    expect(unbilledDays(goods, billedThrough({ lots: [goods, charge('PK1')], receipts: [old] }), '2026-03-12')).toBe(2);
   });
 });

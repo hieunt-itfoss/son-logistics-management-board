@@ -37,13 +37,14 @@ import {
   type Ledger,
   type LedgerLot,
 } from '../utils/ledger';
+import { STORAGE_FEE_PLN, billedThrough, unbilledDays } from '../utils/storage-fee';
+import { DAU_MUC_PHI_KHO } from '../utils/dau-muc';
 import { khongDau } from '../utils';
 
 export const doiTacRoutes = new Hono<{ Bindings: Env; Variables: AppVariables }>();
 
 type Ctx = Context<{ Bindings: Env; Variables: AppVariables }>;
 
-const STORAGE_FEE_PLN = 5;
 
 const SORTS = [
   { value: 'abc', label: 'Tên A → Z' },
@@ -102,6 +103,7 @@ async function customerRows(db: D1Database, ledger: Ledger, search: string, sort
   const lotsByKh = new Map<string, LedgerLot[]>();
   for (const l of ledger.lots) (lotsByKh.get(l.khId) ?? lotsByKh.set(l.khId, []).get(l.khId)!).push(l);
   const today = todayStr();
+  const billed = billedThrough(ledger);
 
   const rows = results
     .filter((k) => matches(search, k.ten, k.ma_kh, k.nip, k.sdt))
@@ -112,14 +114,15 @@ async function customerRows(db: D1Database, ledger: Ledger, search: string, sort
       let phiKho = 0;
       const owedVT: CcyMap = {};
       const owedTH: CcyMap = {};
+      const owedFee: CcyMap = {};
       for (const l of lots) {
         if (remainingOf(l, 'vantai') > 0) addCcy(owedVT, l.tteVT, remainingOf(l, 'vantai'));
+        if (l.dauMuc === DAU_MUC_PHI_KHO && remainingOf(l, 'vantai') > 0) addCcy(owedFee, l.tteVT, remainingOf(l, 'vantai'));
         if (remainingOf(l, 'tienhang') > 0) addCcy(owedTH, l.tteTH, remainingOf(l, 'tienhang'));
         const left = l.soKien - l.daTra;
         if (left <= 0) continue;
         stock += left;
-        const days = l.ngayVe && l.tripId ? daysBetween(l.ngayVe, today) : 0;
-        if (days > 0) phiKho += left * STORAGE_FEE_PLN * days;
+        phiKho += left * STORAGE_FEE_PLN * unbilledDays(l, billed, today);
       }
       return {
         id: kh.id,
@@ -128,9 +131,10 @@ async function customerRows(db: D1Database, ledger: Ledger, search: string, sort
         sum,
         owedVT,
         owedTH,
+        owedFee,
         stock,
         phiKho,
-        dauMuc: mainDauMuc(lots.map((l) => ({ dauMuc: l.dauMuc, open: hasDebt(l) }))),
+        dauMuc: mainDauMuc(lots.filter((l) => l.dauMuc !== DAU_MUC_PHI_KHO).map((l) => ({ dauMuc: l.dauMuc, open: hasDebt(l) }))),
         net: sum.net,
         oldestDays: sum.oldestDebtDays,
         lastPayment: sum.lastPayment,
@@ -228,7 +232,13 @@ async function renderKhachList(db: D1Database, sort: string, search: string, lin
     for (const [t, v] of Object.entries(r.owedTH)) addCcy(tTH, t, v);
     for (const [t, v] of Object.entries(sum.credit)) addCcy(tCredit, t, v);
     tPhiKho += r.phiKho;
-    const dsData = { ten: kh.ten, ma: kh.ma_kh, sdt: kh.sdt || '', noVT: r.owedVT, noTH: r.owedTH, tong: total };
+    // The reconciliation text lists billed storage fees on their own line.
+    const noVT: CcyMap = { ...r.owedVT };
+    for (const [t, v] of Object.entries(r.owedFee)) {
+      noVT[t] = (noVT[t] || 0) - v;
+      if (Math.abs(noVT[t]) < 0.001) delete noVT[t];
+    }
+    const dsData = { ten: kh.ten, ma: kh.ma_kh, sdt: kh.sdt || '', noVT, noKho: r.owedFee, noTH: r.owedTH, ung: sum.credit, tong: total };
     const owes = Object.values(total).some((v) => v > 0);
     return `<tr>
       <td><input type="checkbox" class="kh-check rounded border-bordergray" value="${esc(kh.id)}" data-ds="${esc(JSON.stringify(dsData))}"></td>
@@ -255,7 +265,7 @@ async function renderKhachList(db: D1Database, sort: string, search: string, lin
 
   return `${listToolbar('khach', sort, search, `${btnPrimary('Khách mới', { icon: 'solar:add-circle-linear', onclick: 'openKhModal()' })}
       ${printLink(`loai=khach&q=${encodeURIComponent(search)}&sort=${encodeURIComponent(sort)}`, 'In công nợ danh sách')}`, true)}
-    ${listTable('doi-tac-khach', ['<input type="checkbox" id="khSelectAll" class="rounded border-bordergray" title="Chọn tất cả">', 'Mã', 'Tên', 'Đầu mục', 'Đánh giá', '#Tổng nợ', '#Nợ VT', '#Nợ TH', '#Tiền ứng', '#Nợ lâu nhất', 'Quá hạn', 'TT gần nhất', '#Tồn kho', '#Phí kho', '#Hạn', '#Đơn giá', 'NIP', ''], rows, totals)}
+    ${listTable('doi-tac-khach', ['<input type="checkbox" id="khSelectAll" class="rounded border-bordergray" title="Chọn tất cả">', 'Mã', 'Tên', 'Đầu mục', 'Đánh giá', '#Tổng nợ', '#Nợ VT', '#Nợ TH', '#Tiền ứng', '#Nợ lâu nhất', 'Quá hạn', 'TT gần nhất', '#Tồn kho', '#Phí kho chưa tính', '#Hạn', '#Đơn giá', 'NIP', ''], rows, totals)}
     ${bulkBar('kh', 'khách', `<button type="button" onclick="khBulkDoiSoat('copy')" class="htql-pill">Copy đối soát</button>
       <button type="button" onclick="khBulkDoiSoat('print')" class="htql-pill">In đồng loạt</button>
       <button type="button" onclick="khBulkViber()" class="htql-pill">Mở Viber</button>`)}
@@ -380,7 +390,9 @@ const KH_BULK_SCRIPT = `<script>
         L.push('ĐỐI SOÁT CÔNG NỢ');
         L.push('Khách: '+d.ten+(d.ma?' ('+d.ma+')':''));
         if(Object.keys(d.noVT||{}).length) L.push('- Nợ vận tải: '+fmtM(d.noVT));
+        if(Object.keys(d.noKho||{}).length) L.push('- Phí lưu kho: '+fmtM(d.noKho));
         if(Object.keys(d.noTH||{}).length) L.push('- Nợ tiền hàng: '+fmtM(d.noTH));
+        if(Object.values(d.ung||{}).some(function(v){return v>0.001;})) L.push('- Tiền ứng (trừ): '+fmtM(d.ung));
         L.push('=> TỔNG: '+fmtM(d.tong));
         return L.join('\\n');
       }

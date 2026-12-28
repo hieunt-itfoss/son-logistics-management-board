@@ -3,6 +3,7 @@
  * deleting a receipt never leaves stale balances behind.
  */
 import { DAU_MUC_PHI_KHO } from './dau-muc';
+import { isLegacyFeeReceipt } from './storage-fee';
 import { addCcy, resolveTienTeTh, type CcyMap } from './finance';
 import { daysBetween, todayStr, addDays } from './dates';
 
@@ -38,6 +39,11 @@ export interface LedgerLot {
   giaGoc: number;
   tteGoc: string;
   doiTacId: string;
+  /** Arrival day; empty while the trip has not arrived. */
+  ngayDen: string;
+  /** Set on a storage charge: the goods slip it bills and the last day billed. */
+  phiKhoLoId: string;
+  phiKhoDen: string;
   xeId: string;
   soXe: string;
   bienSo: string;
@@ -174,7 +180,7 @@ export function allocate(lots: LedgerLot[], receipts: Receipt[], transportGroups
   for (const receipt of passes.flat()) {
     receipt.alloc = [];
     receipt.du = 0;
-    if (receipt.phieuChiId || receipt.dauMuc === DAU_MUC_PHI_KHO) continue;
+    if (receipt.phieuChiId || isLegacyFeeReceipt(receipt)) continue;
     let cash = receipt.soTien;
     let disc = receipt.giamTru;
 
@@ -183,9 +189,10 @@ export function allocate(lots: LedgerLot[], receipts: Receipt[], transportGroups
         ? receipt.loIds
             .map((id) => lotById.get(id))
             .filter((l): l is LedgerLot => !!l)
-        : (lotsByKh.get(receipt.khId) || []).filter(
-            (l) => !transportGroups.has(receipt.dauMuc) || l.dauMuc === receipt.dauMuc,
-          );
+        : (lotsByKh.get(receipt.khId) || []).filter((l) => {
+            const scoped = transportGroups.has(receipt.dauMuc) || receipt.dauMuc === DAU_MUC_PHI_KHO;
+            return !scoped || l.dauMuc === receipt.dauMuc;
+          });
       for (const lot of targets) {
         if (cash <= EPS && disc <= EPS) break;
         if (tteOf(lot, receipt.loai) !== receipt.tte) continue;
@@ -228,6 +235,8 @@ interface LotRow {
   ly_do_thieu: string | null;
   ngay_di: string | null;
   ngay_den: string | null;
+  phi_kho_lo_id?: string | null;
+  phi_kho_den?: string | null;
   xe_id: string | null;
   so_xe: string | null;
   bien_so: string | null;
@@ -241,7 +250,7 @@ export const LEDGER_LOT_SQL = `
          lh.chuyen_xe_id, lh.loai_phieu, lh.ngay AS lot_ngay, date(lh.created_at) AS created_day,
          lh.dau_muc AS lot_dau_muc, lh.so_kien, lh.da_tra_hang, lh.don_gia, lh.thanh_tien, lh.giam_gia,
          lh.tien_te, lh.so_tien_hang, lh.tien_te_th, lh.gia_goc, lh.tien_te_goc, lh.doi_tac_vt_id,
-         lh.da_tt_ngoai_so, lh.ly_do_thieu, cx.ngay_di, cx.ngay_den, x.id AS xe_id, x.so_xe, x.bien_so,
+         lh.da_tt_ngoai_so, lh.ly_do_thieu, lh.phi_kho_lo_id, lh.phi_kho_den, cx.ngay_di, cx.ngay_den, x.id AS xe_id, x.so_xe, x.bien_so,
          t.id AS tuyen_id, t.ten AS tuyen_ten,
          COALESCE(dm.ten, n.ten) AS nhom_ten
   FROM lo_hang lh
@@ -283,6 +292,9 @@ export function toLedgerLot(r: LotRow): LedgerLot {
     giaGoc: Number(r.gia_goc) || 0,
     tteGoc: r.tien_te_goc || 'PLN',
     doiTacId: r.doi_tac_vt_id || '',
+    ngayDen: r.ngay_den || '',
+    phiKhoLoId: r.phi_kho_lo_id || '',
+    phiKhoDen: r.phi_kho_den || '',
     xeId: r.xe_id || '',
     soXe: r.so_xe || '',
     bienSo: r.bien_so || '',

@@ -12,7 +12,7 @@ export interface DauMuc {
 }
 
 export const DAU_MUC_TIEN_HANG = 'Tiền hàng';
-/** Storage-fee income: it never settles what a slip owes for transport. */
+/** Đầu mục of storage charges and of the receipts that pay them. */
 export const DAU_MUC_PHI_KHO = 'Phí lưu kho';
 export const DAU_MUC_KHAC = 'Vận tải khác';
 
