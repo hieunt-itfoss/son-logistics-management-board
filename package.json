@@ -4,6 +4,9 @@
   "description": "He thong quan ly van tai - Transport Management System",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": ">=22.19.0"
+  },
   "scripts": {
     "dev": "wrangler dev",
     "deploy": "npm run build:css && wrangler deploy",
