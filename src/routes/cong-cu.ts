@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import type { Env, AppVariables } from '../types';
 import { layout } from '../utils/layout';
+import { loadLedger, summarizeByCustomer } from '../utils/ledger';
 
 export const congCuRoutes = new Hono<{ Bindings: Env; Variables: AppVariables }>();
 
@@ -216,26 +217,11 @@ congCuRoutes.get('/api/export/chuyen', async (c) => {
 
 congCuRoutes.get('/api/export/cong-no', async (c) => {
   const { results: khList } = await c.env.DB.prepare('SELECT id, ma_kh, ten, sdt, han_tt FROM khach_hang ORDER BY ten').all<Record<string, unknown>>();
-  // Compute per-customer debt from lot + receipt data (concatenate all currency amounts into one string)
-  const { results: lots } = await c.env.DB.prepare(
-    `SELECT lh.khach_hang_id, lh.thanh_tien, lh.giam_gia, lh.tien_te, lh.so_tien_hang, lh.tien_te_th
-     FROM lo_hang lh`
-  ).all<Record<string, unknown>>();
-  const { results: thu } = await c.env.DB.prepare('SELECT khach_hang_id, so_tien, tien_te FROM phieu_thu').all<Record<string, unknown>>();
-  const noByKh = new Map<string, Record<string, number>>();
-  const add = (kh: string, tte: string, v: number) => {
-    if (!v) return;
-    if (!noByKh.has(kh)) noByKh.set(kh, {});
-    const m = noByKh.get(kh)!; m[tte] = (m[tte] || 0) + v;
-  };
-  for (const l of lots) {
-    add(String(l.khach_hang_id), String(l.tien_te || 'PLN'), Number(l.thanh_tien) - Number(l.giam_gia || 0));
-    if (Number(l.so_tien_hang || 0) > 0) add(String(l.khach_hang_id), String(l.tien_te_th || l.tien_te || 'PLN'), Number(l.so_tien_hang));
-  }
-  for (const t of thu) add(String(t.khach_hang_id), String(t.tien_te || 'PLN'), -Number(t.so_tien || 0));
+  // The ledger behind the partner pages, so the export always matches them.
+  const debts = summarizeByCustomer(await loadLedger(c.env.DB));
   const rows: string[][] = [['Mã KH', 'Tên', 'SĐT', 'Hạn TT (ngày)', 'Còn nợ']];
   for (const kh of khList) {
-    const m = noByKh.get(String(kh.id)) || {};
+    const m = debts.get(String(kh.id))?.net || {};
     const noStr = Object.entries(m).filter(([, v]) => Math.abs(v) > 0.5).map(([t, v]) => `${Math.round(v).toLocaleString('vi-VN')} ${t}`).join(' · ') || '0';
     rows.push([String(kh.ma_kh ?? ''), String(kh.ten ?? ''), String(kh.sdt ?? ''), String(kh.han_tt ?? 30), noStr]);
   }
