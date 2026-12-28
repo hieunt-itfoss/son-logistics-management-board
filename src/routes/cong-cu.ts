@@ -1,8 +1,8 @@
 import { Hono } from 'hono';
-import type { Env } from '../types';
+import type { Env, AppVariables } from '../types';
 import { layout } from '../utils/layout';
 
-export const congCuRoutes = new Hono<{ Bindings: Env }>();
+export const congCuRoutes = new Hono<{ Bindings: Env; Variables: AppVariables }>();
 
 function esc(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -206,9 +206,10 @@ congCuRoutes.get('/api/export/chuyen', async (c) => {
      LEFT JOIN nhan_vien tx ON cx.tai_xe_id=tx.id
      ORDER BY cx.ngay_di DESC`
   ).all<Record<string, unknown>>();
-  const rows: string[][] = [['Mã chuyến', 'Tuyến', 'Số xe', 'Biển số', 'Tài xế', 'Ngày đi', 'Ngày về', 'Giá chuyến', 'Tiền tệ', 'Trạng thái', 'Đã TT']];
+  const { canViewCost } = c.get('perms');
+  const rows: string[][] = [['Mã chuyến', 'Tuyến', 'Số xe', 'Biển số', 'Tài xế', 'Ngày đi', 'Ngày về', ...(canViewCost ? ['Giá chuyến', 'Tiền tệ'] : []), 'Trạng thái', 'Đã TT']];
   for (const r of results) {
-    rows.push([r.id, r.tuyen, r.so_xe, r.bien_so, r.tai_xe, r.ngay_di, r.ngay_den, r.gia_chuyen, r.tien_te, r.trang_thai, r.da_thanh_toan ? 'Rồi' : 'Chưa'].map((x) => String(x ?? '')));
+    rows.push([r.id, r.tuyen, r.so_xe, r.bien_so, r.tai_xe, r.ngay_di, r.ngay_den, ...(canViewCost ? [r.gia_chuyen, r.tien_te] : []), r.trang_thai, r.da_thanh_toan ? 'Rồi' : 'Chưa'].map((x) => String(x ?? '')));
   }
   return csvResponse('chuyen_xe.csv', rows);
 });

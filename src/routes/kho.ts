@@ -330,7 +330,13 @@ khoRoutes.get('/api/kho', async (c) => {
      LEFT JOIN tuyen t ON cx.tuyen_id = t.id
      WHERE lh.so_kien > lh.da_tra_hang
      ORDER BY lh.created_at DESC`,
-  ).all();
+  ).all<Record<string, unknown>>();
+  if (!c.get('perms').canViewCost) {
+    for (const row of results) {
+      delete row.gia_goc;
+      delete row.tien_te_goc;
+    }
+  }
   return c.json(results);
 });
 

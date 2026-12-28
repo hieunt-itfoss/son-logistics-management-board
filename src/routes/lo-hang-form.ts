@@ -106,11 +106,12 @@ interface FormOptions {
   slip: SlipRow | null;
   choices: Choices;
   canTienHang: boolean;
+  canCost: boolean;
   khachId?: string;
   defaultMode: 'hang' | 'tien';
 }
 
-function slipFields({ slip, choices, canTienHang, khachId, defaultMode }: FormOptions): string {
+function slipFields({ slip, choices, canTienHang, canCost, khachId, defaultMode }: FormOptions): string {
   const mode = slip ? (slip.loai_phieu === 'tien' ? 'tien' : 'hang') : defaultMode;
   const tienIsHang = slip?.dau_muc === DAU_MUC_TIEN_HANG && Number(slip.so_tien_hang) > 0;
   const tienAmount = !slip || mode !== 'tien' ? '' : tienIsHang ? slip.so_tien_hang : slip.thanh_tien;
@@ -139,7 +140,7 @@ function slipFields({ slip, choices, canTienHang, khachId, defaultMode }: FormOp
     ${only('hang', formField('Tiền vận tải', input({ type: 'number', name: 'thanh_tien', value: String(slip?.thanh_tien ?? 0), step: '0.01', min: '0' })))}
     ${lockTienHang ? '' : only('hang', amountWithCcy('Tiền hàng', 'so_tien_hang', slip?.so_tien_hang ?? 0, 'tien_te_th', slip?.tien_te_th || 'EUR'))}
     ${only('hang', formField('Giảm giá', input({ type: 'number', name: 'giam_gia', value: String(slip?.giam_gia ?? 0), step: '0.01', min: '0' })))}
-    ${only('hang', amountWithCcy('Giá gốc (không bắt buộc)', 'gia_goc', slip?.gia_goc || '', 'tien_te_goc', slip?.tien_te_goc || 'PLN'))}
+    ${canCost ? only('hang', amountWithCcy('Giá gốc (không bắt buộc)', 'gia_goc', slip?.gia_goc || '', 'tien_te_goc', slip?.tien_te_goc || 'PLN')) : ''}
     ${creatable('Đối tác vận tải (không bắt buộc)', 'cty', { name: 'doi_tac_vt_id', id: 'doi_tac_vt_id', only: 'hang', emptyLabel: '— Không —', placeholder: 'Công ty vận tải...', value: slip?.doi_tac_vt_id || '', options: choices.cty })}
     ${only('hang', formField('Người tạo', searchSelect({ name: 'nguoi_tao', id: 'nguoi_tao', emptyLabel: 'Chọn', value: slip?.nguoi_tao || '', options: choices.nv })))}
     ${formField('Người thu', searchSelect({ name: 'nguoi_thu', id: 'nguoi_thu', emptyLabel: 'Chọn', value: slip?.nguoi_thu || '', options: choices.nv }))}
@@ -218,6 +219,7 @@ loHangFormRoutes.get('/api/quick-create/options', async (c) => {
     tuyen: tuyen.results.map((t) => ({ id: t.id, label: t.ten })),
     xe: xe.results.map((x) => ({ id: x.id, label: `${x.so_xe} · ${x.bien_so}` })),
     today: todayStr(),
+    showCost: c.get('perms').canViewCost,
   });
 });
 
@@ -253,7 +255,7 @@ loHangFormRoutes.post('/api/quick-create/:type', async (c) => {
         `INSERT INTO chuyen_xe (id, tuyen_id, xe_id, tai_xe_id, cty_vt_id, ngay_di, trang_thai, gia_chuyen, tien_te, da_thanh_toan, ngay_thanh_toan, so_sent_va_gt, ghi_chu)
          VALUES (?, ?, ?, ?, ?, ?, 'planned', ?, 'PLN', 0, '', '', '')`,
       )
-      .bind(id, tuyenId, xeId, xe.tai_xe_id || null, xe.cty_vt_id || '', ngayDi, Number(body.gia_chuyen) || 0)
+      .bind(id, tuyenId, xeId, xe.tai_xe_id || null, xe.cty_vt_id || '', ngayDi, c.get('perms').canViewCost ? Number(body.gia_chuyen) || 0 : 0)
       .run();
     return c.json({ value: id, label: `${id} | ${tuyen.ten} | ${xe.bien_so} | ${ngayDi}` }, 201);
   }
@@ -305,7 +307,7 @@ loHangFormRoutes.get('/create', async (c) => {
       title: 'Tạo phiếu mới',
       class: 'w-full',
       body: `<form id="slipForm" class="${FORM_GRID}">
-        ${slipFields({ slip: null, choices, canTienHang: true, khachId: c.req.query('khach') || '', defaultMode: c.req.query('loai') === 'tien' ? 'tien' : 'hang' })}
+        ${slipFields({ slip: null, choices, canTienHang: true, canCost: c.get('perms').canViewCost, khachId: c.req.query('khach') || '', defaultMode: c.req.query('loai') === 'tien' ? 'tien' : 'hang' })}
         <div class="col-span-full flex flex-wrap gap-2 pt-1">
           ${btnPrimary('Tạo phiếu', { type: 'submit' })}
           <a href="/lo-hang" class="btn-outline border-bordergray text-link dark:text-darklink inline-flex items-center px-4 py-2">Hủy</a>
@@ -390,7 +392,7 @@ loHangFormRoutes.get('/:id', async (c) => {
     ${lot.vt > 0 || !isMoney ? infoRow('Tiền vận tải', links.money(lot.vt, lot.tteVT)) : ''}
     ${lot.th > 0 ? infoRow('Tiền hàng', links.money(lot.th, lot.tteTH)) : ''}
     ${slip.giam_gia > 0 ? infoRow('Giảm giá', `${fmtNum(slip.giam_gia)} ${esc(slip.tien_te)}`) : ''}
-    ${lot.giaGoc > 0 ? infoRow('Giá gốc', links.money(lot.giaGoc, lot.tteGoc)) : ''}
+    ${perms.canViewCost && lot.giaGoc > 0 ? infoRow('Giá gốc', links.money(lot.giaGoc, lot.tteGoc)) : ''}
     ${carrier ? infoRow('Đối tác vận tải', links.cty(slip.doi_tac_vt_id, carrier.ten)) : ''}
     ${infoRow('Người tạo', esc(staff.get(slip.nguoi_tao) || '—'))}
     ${infoRow('Người thu', esc(staff.get(slip.nguoi_thu) || '—'))}
@@ -414,7 +416,7 @@ loHangFormRoutes.get('/:id', async (c) => {
       ${isMoney ? '' : kpiCard('Số kiện', String(slip.so_kien), { hintHtml: luuKho > 0 ? `Đã trả hàng ${slip.da_tra_hang}/${slip.so_kien}` : 'Đã trả hàng đủ', icon: 'solar:box-bold-duotone', tone: luuKho > 0 ? 'warning' : 'success' })}
       ${kpiCard('Phải thu khách', ccyLines(receivable), { icon: 'solar:wad-of-money-bold-duotone', tone: 'primary' })}
       ${kpiCard('Thanh toán', payCell(lot), { hintHtml: `Hạn: ${dueCell(lot)}`, icon: 'solar:card-recive-bold-duotone', tone: 'warning' })}
-      ${lot.giaGoc > 0 ? kpiCard('Phải trả đối tác', `${fmtNum(lot.giaGoc)} ${lot.tteGoc}`, { hintHtml: carrier ? esc(carrier.ten) : 'Chưa chọn đối tác', icon: 'solar:card-transfer-bold-duotone', tone: 'error' }) : ''}
+      ${perms.canViewCost && lot.giaGoc > 0 ? kpiCard('Phải trả đối tác', `${fmtNum(lot.giaGoc)} ${lot.tteGoc}`, { hintHtml: carrier ? esc(carrier.ten) : 'Chưa chọn đối tác', icon: 'solar:card-transfer-bold-duotone', tone: 'error' }) : ''}
       ${margin}
     </div>
     ${card({ title: 'Thông tin phiếu', body: info, class: 'mb-4' })}`;
@@ -446,7 +448,7 @@ loHangFormRoutes.get('/:id', async (c) => {
         <iconify-icon icon="solar:pen-linear"></iconify-icon> Hiện / ẩn form
       </button>`,
       body: `<form id="slipForm" class="hidden ${FORM_GRID}">
-        ${slipFields({ slip, choices, canTienHang: perms.canEditTienHang, defaultMode: 'hang' })}
+        ${slipFields({ slip, choices, canTienHang: perms.canEditTienHang, canCost: perms.canViewCost, defaultMode: 'hang' })}
         <div class="col-span-full flex flex-wrap gap-2">
           ${btnPrimary('Lưu thay đổi', { type: 'submit' })}
           ${perms.canDelete ? btnDanger('Xoá phiếu', { onclick: 'deleteSlip()' }) : ''}
@@ -531,7 +533,12 @@ async function audit(db: D1Database, user: { role: string; display_name: string 
 loHangFormRoutes.post('/api/lo-hang', async (c) => {
   if (!c.get('perms').canCreateLo) return c.json({ error: 'Không có quyền tạo phiếu' }, 403);
   const db = c.env.DB;
-  const v = await readSlip(db, await c.req.json<SlipBody>());
+  const body = await c.req.json<SlipBody>();
+  if (!c.get('perms').canViewCost) {
+    delete body.gia_goc;
+    delete body.tien_te_goc;
+  }
+  const v = await readSlip(db, body);
   if ('error' in v) return c.json({ error: v.error }, 400);
 
   const stamp = todayStr().slice(2).replace(/-/g, '');
@@ -563,6 +570,10 @@ loHangFormRoutes.put('/api/lo-hang/:id', async (c) => {
   if (!perms.canEditTienHang && old.loai_phieu !== 'tien') {
     body.so_tien_hang = old.so_tien_hang;
     body.tien_te_th = old.tien_te_th;
+  }
+  if (!perms.canViewCost) {
+    body.gia_goc = old.gia_goc;
+    body.tien_te_goc = old.tien_te_goc;
   }
   const v = await readSlip(db, body);
   if ('error' in v) return c.json({ error: v.error }, 400);

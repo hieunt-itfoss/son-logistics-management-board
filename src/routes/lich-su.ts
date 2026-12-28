@@ -70,12 +70,12 @@ lichSuRoutes.get('/xe/:id', async (c) => {
       { label: 'Kiện', value: fmtNum(t.soKien), hint: `${lots.length} phiếu` },
       { label: 'Phải thu khách', value: ccyLines(t.due, ' · ') },
       { label: 'Khách còn nợ', value: ccyLines(t.rest, ' · '), tone: 'error' },
-      { label: 'Còn phải trả cước', value: ccyLines(t.owe, ' · '), tone: 'error' },
+      ...(c.get('perms').canViewCost ? [{ label: 'Còn phải trả cước', value: ccyLines(t.owe, ' · '), tone: 'error' as const }] : []),
     ],
     url: c.req.url,
     range,
     sections: [
-      payableTable(items.filter((p) => inRange(p.ngay, range)), links, names, 'Chuyến của xe'),
+      c.get('perms').canViewCost ? payableTable(items.filter((p) => inRange(p.ngay, range)), links, names, 'Chuyến của xe') : '',
       lotTable(lots.filter((l) => inRange(l.ngay, range)), links),
       slipTable(related.filter((s) => inRange(s.ngay, range)), links, 'Phiếu thu / chi của các chuyến'),
     ],
@@ -90,7 +90,7 @@ lichSuRoutes.get('/dau-muc/:name', async (c) => {
   const [ledger, carrier, names, slips] = await Promise.all([loadLedger(db), loadCarrierLedger(db), carrierNames(db), loadSlips(db)]);
   const links = makeLinks(c.get('user').role);
   const lots = ledger.lots.filter((l) => (name === DAU_MUC_TIEN_HANG ? l.th > 0 : l.dauMuc === name));
-  const items = carrier.items.filter((p) => p.dauMuc === name);
+  const items = c.get('perms').canViewCost ? carrier.items.filter((p) => p.dauMuc === name) : [];
   const own = slips.filter((s) => s.dauMuc === name);
   const t = totals(lots, items);
   const thu: CcyMap = {};
@@ -120,11 +120,12 @@ lichSuRoutes.get('/so-tien', async (c) => {
   const range = await rangeFor(c, 'so-tien', 'all');
   const [ledger, carrier, names, slips] = await Promise.all([loadLedger(db), loadCarrierLedger(db), carrierNames(db), loadSlips(db)]);
   const links = makeLinks(c.get('user').role);
+  const { canViewCost } = c.get('perms');
   const same = (v: number, t: string) => t === tte && Math.abs(v - amount) < 0.005;
   const lots = ledger.lots.filter(
-    (l) => same(l.vt, l.tteVT) || same(l.thanhTien, l.tteVT) || same(l.th, l.tteTH) || same(l.giaGoc, l.tteGoc),
+    (l) => same(l.vt, l.tteVT) || same(l.thanhTien, l.tteVT) || same(l.th, l.tteTH) || (canViewCost && same(l.giaGoc, l.tteGoc)),
   );
-  const items = carrier.items.filter((p) => p.kind === 'chuyen' && same(p.amount, p.tte));
+  const items = canViewCost ? carrier.items.filter((p) => p.kind === 'chuyen' && same(p.amount, p.tte)) : [];
   const own = slips.filter((s) => same(s.amount, s.tte));
   const label = `${fmtNum(amount)} ${tte}`;
 
@@ -135,14 +136,14 @@ lichSuRoutes.get('/so-tien', async (c) => {
       title: `Các phiếu có số tiền ${esc(label)}`,
       stats: [
         { label: 'Phiếu hàng', value: String(lots.length) },
-        { label: 'Chuyến', value: String(items.length) },
+        ...(canViewCost ? [{ label: 'Chuyến', value: String(items.length) }] : []),
         { label: 'Phiếu thu / chi', value: String(own.length) },
       ],
       url: c.req.url,
       range,
       sections: [
         lotTable(lots.filter((l) => inRange(l.ngay, range)), links),
-        payableTable(items.filter((p) => inRange(p.ngay, range)), links, names, 'Chuyến cùng giá'),
+        canViewCost ? payableTable(items.filter((p) => inRange(p.ngay, range)), links, names, 'Chuyến cùng giá') : '',
         slipTable(own.filter((s) => inRange(s.ngay, range)), links),
       ],
     }),

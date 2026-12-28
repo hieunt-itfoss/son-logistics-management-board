@@ -188,12 +188,12 @@ function subTabPills(sub: string, khCount: number, hangCount: number, ctyCount: 
   return `<div class="htql-pills mb-2">${pill('khach', 'Khách', khCount)}${pill('hang', 'Hãng', hangCount)}${pill('cty', 'Công ty VT', ctyCount)}</div>`;
 }
 
-function listToolbar(sub: string, sort: string, search: string, buttons: string, sortable: boolean): string {
+function listToolbar(sub: string, sort: string, search: string, buttons: string, sortable: boolean, sorts = SORTS): string {
   return `<div class="flex flex-wrap items-center gap-2 mb-2">
     ${buttons}
     <form method="GET" action="/doi-tac" class="flex flex-wrap items-center gap-2 ml-auto">
       <input type="hidden" name="sub" value="${sub}">
-      ${sortable ? searchSelect({ name: 'sort', onchange: 'this.form.submit()', class: 'w-[13rem] shrink-0', value: sort, placeholder: 'Sắp xếp', options: SORTS }) : ''}
+      ${sortable ? searchSelect({ name: 'sort', onchange: 'this.form.submit()', class: 'w-[13rem] shrink-0', value: sort, placeholder: 'Sắp xếp', options: sorts }) : ''}
       ${searchField({ value: esc(search), placeholder: 'Tìm tên, mã, SĐT...', auto: true })}
     </form>
   </div>`;
@@ -221,15 +221,14 @@ async function renderKhachList(db: D1Database, sort: string, search: string, lin
 
   const rows = list.map((r) => {
     const { kh, sum } = r;
-    // The accrued storage fee counts towards what the customer is asked to pay.
-    const total: CcyMap = { ...r.net };
-    if (r.phiKho) addCcy(total, 'PLN', r.phiKho);
+    // Accrued storage fees are not debt until they are billed.
+    const total = r.net;
     for (const [t, v] of Object.entries(total)) addCcy(tNet, t, v);
     for (const [t, v] of Object.entries(r.owedVT)) addCcy(tVT, t, v);
     for (const [t, v] of Object.entries(r.owedTH)) addCcy(tTH, t, v);
     for (const [t, v] of Object.entries(sum.credit)) addCcy(tCredit, t, v);
     tPhiKho += r.phiKho;
-    const dsData = { ten: kh.ten, ma: kh.ma_kh, sdt: kh.sdt || '', noVT: r.owedVT, noTH: r.owedTH, phiKho: r.phiKho, tong: total };
+    const dsData = { ten: kh.ten, ma: kh.ma_kh, sdt: kh.sdt || '', noVT: r.owedVT, noTH: r.owedTH, tong: total };
     const owes = Object.values(total).some((v) => v > 0);
     return `<tr>
       <td><input type="checkbox" class="kh-check rounded border-bordergray" value="${esc(kh.id)}" data-ds="${esc(JSON.stringify(dsData))}"></td>
@@ -294,9 +293,13 @@ async function renderHangList(db: D1Database, search: string, links: Links): Pro
     ${bulkScript('hang', 'hãng', '/doi-tac/api/hang/')}`;
 }
 
-async function renderCtyList(db: D1Database, sort: string, search: string, links: Links): Promise<string> {
+const DEBT_SORTS = ['noPLN', 'noEUR', 'noLau'];
+
+async function renderCtyList(db: D1Database, sort: string, search: string, links: Links, canCost: boolean): Promise<string> {
   const carrier = await loadCarrierLedger(db);
-  const list = await carrierRows(db, carrier, search, sort);
+  // Sorting by what we owe would reveal the ranking of hidden amounts.
+  const order = !canCost && DEBT_SORTS.includes(sort) ? 'abc' : sort;
+  const list = await carrierRows(db, carrier, search, order);
   const tTotal: CcyMap = {};
   const tPaid: CcyMap = {};
   const tNet: CcyMap = {};
@@ -310,10 +313,10 @@ async function renderCtyList(db: D1Database, sort: string, search: string, links
       <td class="font-mono text-bodytext">${esc(r.id)}</td>
       <td>${links.cty(r.id, r.name)}${r.cty.ten_ngan ? `<div class="htql-sub">${esc(r.cty.ten)}</div>` : ''}</td>
       <td class="whitespace-nowrap">${links.dauMuc(r.dauMuc)}</td>
-      <td class="htql-num">${ccyLines(r.total)}</td>
+      ${canCost ? `<td class="htql-num">${ccyLines(r.total)}</td>
       <td class="htql-num text-success">${ccyLines(r.paid)}</td>
       <td class="htql-num font-semibold ${owes ? 'text-error' : ''}" data-sort="${r.net.PLN || 0}">${ccyLines(r.net)}</td>
-      <td class="htql-num">${r.oldestDays ? `${r.oldestDays} ngày` : '—'}</td>
+      <td class="htql-num">${r.oldestDays ? `${r.oldestDays} ngày` : '—'}</td>` : ''}
       <td data-sort="${r.lastPayment}">${r.lastPayment ? fmtDay(r.lastPayment) : '—'}</td>
       <td class="htql-num">${r.cty.xe_count}</td>
       <td>${esc(r.cty.nip)}</td>
@@ -321,10 +324,10 @@ async function renderCtyList(db: D1Database, sort: string, search: string, links
       <td>${tableActions(`openCtyModal('${esc(r.id)}')`)}</td>
     </tr>`;
   });
-  const totals = `<tr class="htql-dt-totals font-semibold"><td></td><td colspan="3">Tổng ${list.length} công ty</td><td class="htql-num">${ccyLines(tTotal)}</td><td class="htql-num text-success">${ccyLines(tPaid)}</td><td class="htql-num text-error">${ccyLines(tNet)}</td><td colspan="6"></td></tr>`;
-  return `${listToolbar('cty', sort, search, `${btnPrimary('Cty VT mới', { icon: 'solar:add-circle-linear', onclick: 'openCtyModal()' })}
-      ${printLink(`loai=cty&q=${encodeURIComponent(search)}&sort=${encodeURIComponent(sort)}`, 'In công nợ danh sách')}`, true)}
-    ${listTable('doi-tac-cty', ['<input type="checkbox" id="ctySelectAll" class="rounded border-bordergray" title="Chọn tất cả">', 'Mã', 'Tên', 'Đầu mục', '#Phải trả', '#Đã trả', '#Còn nợ', '#Nợ lâu nhất', 'TT gần nhất', '#Xe', 'NIP', 'SĐT', ''], rows, totals)}
+  const totals = `<tr class="htql-dt-totals font-semibold"><td></td><td colspan="3">Tổng ${list.length} công ty</td>${canCost ? `<td class="htql-num">${ccyLines(tTotal)}</td><td class="htql-num text-success">${ccyLines(tPaid)}</td><td class="htql-num text-error">${ccyLines(tNet)}</td><td colspan="6"></td>` : '<td colspan="5"></td>'}</tr>`;
+  return `${listToolbar('cty', order, search, `${btnPrimary('Cty VT mới', { icon: 'solar:add-circle-linear', onclick: 'openCtyModal()' })}
+      ${canCost ? printLink(`loai=cty&q=${encodeURIComponent(search)}&sort=${encodeURIComponent(order)}`, 'In công nợ danh sách') : ''}`, true, canCost ? SORTS : SORTS.filter((s) => !DEBT_SORTS.includes(s.value)))}
+    ${listTable('doi-tac-cty', ['<input type="checkbox" id="ctySelectAll" class="rounded border-bordergray" title="Chọn tất cả">', 'Mã', 'Tên', 'Đầu mục', ...(canCost ? ['#Phải trả', '#Đã trả', '#Còn nợ', '#Nợ lâu nhất'] : []), 'TT gần nhất', '#Xe', 'NIP', 'SĐT', ''], rows, totals)}
     ${bulkBar('cty', 'cty', '')}
     ${bulkScript('cty', 'cty', '/doi-tac/api/cty-vt/')}`;
 }
@@ -378,7 +381,6 @@ const KH_BULK_SCRIPT = `<script>
         L.push('Khách: '+d.ten+(d.ma?' ('+d.ma+')':''));
         if(Object.keys(d.noVT||{}).length) L.push('- Nợ vận tải: '+fmtM(d.noVT));
         if(Object.keys(d.noTH||{}).length) L.push('- Nợ tiền hàng: '+fmtM(d.noTH));
-        if(d.phiKho>0) L.push('- Phí lưu kho: '+Math.round(d.phiKho).toLocaleString('vi-VN')+' PLN');
         L.push('=> TỔNG: '+fmtM(d.tong));
         return L.join('\\n');
       }
@@ -619,7 +621,7 @@ doiTacRoutes.get('/', async (c) => {
     sub === 'hang'
       ? await renderHangList(db, q, links)
       : sub === 'cty'
-        ? await renderCtyList(db, sort, q, links)
+        ? await renderCtyList(db, sort, q, links, c.get('perms').canViewCost)
         : await renderKhachList(db, sort, q, links);
 
   const content = `${subTabPills(sub, kh?.cnt ?? 0, hang?.cnt ?? 0, cty?.cnt ?? 0)}${body}${partnerModals()}`;
@@ -727,6 +729,7 @@ doiTacRoutes.get('/cty-vt/:id', async (c) => {
     db.prepare('SELECT id, so_xe, bien_so, loai_xe FROM xe WHERE cty_vt_id = ?').bind(id).all<{ id: string; so_xe: string; bien_so: string; loai_xe: string | null }>(),
   ]);
   const links = makeLinks(c.get('user').role);
+  const { canViewCost } = c.get('perms');
   const items = carrier.items.filter((p) => p.ctyId === id);
   const tripIds = new Set(items.filter((p) => p.kind === 'chuyen').map((p) => p.id));
   const own = slips.filter((s) => s.kind === 'chi' && (s.ctyId === id || tripIds.has(s.chuyenXeId)));
@@ -743,18 +746,22 @@ doiTacRoutes.get('/cty-vt/:id', async (c) => {
   const body = historyView({
     title: esc(cty.ten_ngan || cty.ten),
     subtitle: `${cty.ten_ngan ? `${esc(cty.ten)} · ` : ''}${info}`,
-    actions: `${printLink(`loai=cty&id=${encodeURIComponent(id)}`, 'In công nợ')}${editButton(`openCtyModal('${esc(id)}')`)}`,
+    actions: `${canViewCost ? printLink(`loai=cty&id=${encodeURIComponent(id)}`, 'In công nợ') : ''}${editButton(`openCtyModal('${esc(id)}')`)}`,
     stats: [
       { label: 'Chuyến', value: fmtNum(tripIds.size), hint: `${xes.results.length} xe: ${xes.results.map((x) => links.xe(x.id, x.so_xe)).join(', ')}` },
       { label: 'Kiện', value: fmtNum(items.reduce((s, p) => s + p.soKien, 0)) },
-      { label: 'Phải trả', value: ccyLines(total, ' · ') },
-      { label: 'Đã trả', value: ccyLines(paid, ' · '), tone: 'success' },
-      { label: 'Còn nợ', value: ccyLines(rest, ' · '), tone: 'error' },
+      ...(canViewCost
+        ? [
+            { label: 'Phải trả', value: ccyLines(total, ' · ') },
+            { label: 'Đã trả', value: ccyLines(paid, ' · '), tone: 'success' as const },
+            { label: 'Còn nợ', value: ccyLines(rest, ' · '), tone: 'error' as const },
+          ]
+        : []),
     ],
     url: c.req.url,
     range,
     sections: [
-      payableTable(items.filter((p) => inRange(p.ngay, range)), links, new Map([[id, cty.ten_ngan || cty.ten]])),
+      canViewCost ? payableTable(items.filter((p) => inRange(p.ngay, range)), links, new Map([[id, cty.ten_ngan || cty.ten]])) : '',
       slipTable(own.filter((s) => inRange(s.ngay, range)), links, 'Phiếu chi cho công ty'),
     ],
   });
@@ -775,6 +782,7 @@ interface ReportBlock {
 doiTacRoutes.get('/in-cong-no', async (c) => {
   const db = c.env.DB;
   const loai = c.req.query('loai') === 'cty' ? 'cty' : 'khach';
+  if (loai === 'cty' && !c.get('perms').canViewCost) return c.redirect('/doi-tac?sub=cty');
   const id = c.req.query('id') || '';
   const q = c.req.query('q') || '';
   const sort = c.req.query('sort') || 'abc';

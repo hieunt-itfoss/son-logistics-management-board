@@ -147,14 +147,15 @@ function profitSection(report: Report, range: DateRange): string {
   });
 }
 
-function debtSection(report: Report, range: DateRange): string {
+function debtSection(report: Report, range: DateRange, canCost: boolean): string {
   const vt = sumByDauMuc(report.entries, 'noVT');
   const th = sumByDauMuc(report.entries, 'noTH');
-  const tra = sumByDauMuc(report.entries, 'noTra');
+  const tra = sumByDauMuc(canCost ? report.entries : [], 'noTra');
+  const payableCell = (values: CcyMap | undefined, dm: string) => (canCost ? `<td class="htql-num">${cell(values, 'noTra', dm, range)}</td>` : '');
   const rows = sortedKeys(vt, th, tra).map(
-    (dm) => `<tr><td>${esc(dm)}</td><td class="htql-num">${cell(vt.get(dm), 'noVT', dm, range)}</td><td class="htql-num">${cell(th.get(dm), 'noTH', dm, range)}</td><td class="htql-num">${cell(tra.get(dm), 'noTra', dm, range)}</td></tr>`,
+    (dm) => `<tr><td>${esc(dm)}</td><td class="htql-num">${cell(vt.get(dm), 'noVT', dm, range)}</td><td class="htql-num">${cell(th.get(dm), 'noTH', dm, range)}</td>${payableCell(tra.get(dm), dm)}</tr>`,
   );
-  const totals = `<tr class="htql-dt-totals font-semibold"><td>Tổng</td><td class="htql-num text-error">${cell(sumCcy(report.entries, 'noVT'), 'noVT', '', range)}</td><td class="htql-num text-error">${cell(sumCcy(report.entries, 'noTH'), 'noTH', '', range)}</td><td class="htql-num">${cell(sumCcy(report.entries, 'noTra'), 'noTra', '', range)}</td></tr>`;
+  const totals = `<tr class="htql-dt-totals font-semibold"><td>Tổng</td><td class="htql-num text-error">${cell(sumCcy(report.entries, 'noVT'), 'noVT', '', range)}</td><td class="htql-num text-error">${cell(sumCcy(report.entries, 'noTH'), 'noTH', '', range)}</td>${payableCell(sumCcy(report.entries, 'noTra'), '')}</tr>`;
   const advances = Object.keys(report.advances).length
     ? `<p class="htql-sub mt-2">Khách đã ứng ${ccyLines(report.advances, ', ')} chưa trừ vào phiếu nào (chưa trừ ở bảng trên).</p>`
     : '';
@@ -162,7 +163,7 @@ function debtSection(report: Report, range: DateRange): string {
     id: 'cong-no',
     title: 'Tổng nợ theo đầu mục vận tải (đến hôm nay)',
     class: 'mb-3',
-    body: `${table('bao-cao-cong-no', ['Đầu mục', '#Khách nợ vận tải', '#Khách nợ tiền hàng', '#Phải trả cty VT'], rows, totals)}${advances}`,
+    body: `${table('bao-cao-cong-no', ['Đầu mục', '#Khách nợ vận tải', '#Khách nợ tiền hàng', ...(canCost ? ['#Phải trả cty VT'] : [])], rows, totals)}${advances}`,
   });
 }
 
@@ -191,7 +192,7 @@ baoCaoRoutes.get('/', async (c) => {
     ${cashSection(report, range)}
     ${revenueSection(report, range)}
     ${showProfit ? profitSection(report, range) : ''}
-    ${debtSection(report, range)}`;
+    ${debtSection(report, range, c.get('perms').canViewCost)}`;
 
   return c.html(layout('Báo cáo', content, user, 'bao-cao', { fluid: true }));
 });
@@ -244,6 +245,7 @@ baoCaoRoutes.get('/chi-tiet', async (c) => {
   const tte = c.req.query('tte') || 'PLN';
   if (!isMetric(metric)) return c.redirect('/bao-cao');
   if (PROFIT_METRICS.includes(metric) && !c.get('perms').canViewLoiNhuan) return c.redirect('/bao-cao');
+  if (metric === 'noTra' && !c.get('perms').canViewCost) return c.redirect('/bao-cao');
 
   const range = queryRange(c);
   const report = await buildReport(c.env.DB, range);
@@ -321,7 +323,7 @@ baoCaoRoutes.get('/excel', async (c) => {
   sheet('Công nợ', ccyRows([
     ['Khách nợ vận tải', sumByDauMuc(report.entries, 'noVT')],
     ['Khách nợ tiền hàng', sumByDauMuc(report.entries, 'noTH')],
-    ['Phải trả cty VT', sumByDauMuc(report.entries, 'noTra')],
+    ...(c.get('perms').canViewCost ? [['Phải trả cty VT', sumByDauMuc(report.entries, 'noTra')] as [string, Map<string, CcyMap>]] : []),
   ]));
 
   const buffer = XLSX.write(wb, { type: 'array', bookType: 'xlsx' }) as ArrayBuffer;

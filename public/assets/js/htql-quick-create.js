@@ -40,7 +40,7 @@
       select("Tuyến *", "tuyen_id", options.tuyen) +
       select("Xe *", "xe_id", options.xe) +
       field("Ngày đi *", "ngay_di", 'type="date" required value="' + options.today + '"') +
-      field("Giá chuyến (PLN)", "gia_chuyen", 'type="number" step="0.01" min="0"')
+      (options.showCost ? field("Giá chuyến (PLN)", "gia_chuyen", 'type="number" step="0.01" min="0"') : "")
     );
   }
 

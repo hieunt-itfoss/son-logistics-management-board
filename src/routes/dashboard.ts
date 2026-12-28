@@ -123,7 +123,7 @@ dashboardRoutes.get('/', async (c) => {
             body: `<div class="htql-ops-mini">
               <div class="htql-ops-mini-item"><div class="value text-dark dark:text-white" id="ops-cargo">-</div><div class="label">Phiếu hàng</div></div>
               <div class="htql-ops-mini-item"><div class="value text-warning" id="ops-warehouse">-</div><div class="label">Kiện lưu kho</div></div>
-              <div class="htql-ops-mini-item"><div class="value text-error" id="ops-payable-vt">-</div><div class="label">Nợ cty VT</div></div>
+              ${perms.canViewCost ? '<div class="htql-ops-mini-item"><div class="value text-error" id="ops-payable-vt">-</div><div class="label">Nợ cty VT</div></div>' : ''}
               <div class="htql-ops-mini-item"><div class="value text-primary" id="ops-customers">-</div><div class="label">Khách hàng</div></div>
             </div>`,
           })}
@@ -227,7 +227,7 @@ dashboardRoutes.get('/', async (c) => {
 
         setText('ops-cargo', fmtNum(s.cargoBatches));
         setText('ops-warehouse', fmtNum(s.warehouseItems));
-        if (data.canViewLoiNhuan) setText('ops-payable-vt', fmtCcy(s.payableVT));
+        setText('ops-payable-vt', fmtCcy(s.payableVT));
         setText('ops-customers', fmtNum(s.customers));
 
         var activeTrips = data.activeTrips || [];
@@ -505,7 +505,7 @@ dashboardRoutes.get('/api/dashboard/analytics', async (c) => {
       fundBalance: perms.canViewLoiNhuan ? fundBalance : {},
       receivable,
       overdueCustomers: overdue.length,
-      payableVT: perms.canViewLoiNhuan ? payableVT : {},
+      payableVT: perms.canViewCost ? payableVT : {},
     },
     thuChiByMonth,
     profitByMonth: perms.canViewLoiNhuan ? profitByMonth : [],

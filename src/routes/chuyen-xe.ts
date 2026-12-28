@@ -93,6 +93,7 @@ chuyenXeRoutes.get('/', async (c) => {
   const db = c.env.DB;
 
   const range = await rangeFor(c, 'chuyen-xe', '30d');
+  const { canViewCost } = c.get('perms');
   const links = makeLinks(user.role);
   const tuyenFilter = c.req.query('tuyen') || '';
   const statusFilter = c.req.query('status') || '';
@@ -182,7 +183,7 @@ chuyenXeRoutes.get('/', async (c) => {
       fmtDate(ch.ngay_di),
       fmtDate(ch.ngay_den),
       `<span class="tabular-nums">${fmtNum(ch.total_kien)}</span>`,
-      `<span class="font-semibold tabular-nums">${links.money(ch.gia_chuyen, ch.tien_te)}</span>`,
+      ...(canViewCost ? [`<span class="font-semibold tabular-nums">${links.money(ch.gia_chuyen, ch.tien_te)}</span>`] : []),
       `<span class="truncate max-w-[120px] inline-block">${esc(ch.so_sent_va_gt) || '—'}</span>`,
       payTag,
       ttTag,
@@ -231,7 +232,7 @@ chuyenXeRoutes.get('/', async (c) => {
         <span id="cxBulkCount">0 chuyến đã chọn:</span>
       </label>
       <button type="button" onclick="cxBulkDaVe()" class="htql-bulk-btn">Đã về (set ngày về)</button>
-      <button type="button" onclick="cxBulkThanhToan()" class="htql-bulk-btn">Thanh toán cước</button>
+      ${canViewCost ? '<button type="button" onclick="cxBulkThanhToan()" class="htql-bulk-btn">Thanh toán cước</button>' : ''}
       <button type="button" onclick="cxBulkUng()" class="htql-bulk-btn">Ứng cước</button>
       <button type="button" onclick="cxBulkDelete()" class="htql-bulk-btn htql-bulk-danger">Xóa chuyến</button>
       <button type="button" onclick="cxClearSelection()" class="htql-bulk-btn ml-auto">Bỏ chọn tất cả</button>
@@ -247,15 +248,15 @@ chuyenXeRoutes.get('/', async (c) => {
     </style>
 
     ${dataTable(
-      ['<input type="checkbox" id="cxSelectAll" class="rounded border-bordergray" title="Chọn tất cả">', 'Mã chuyến', 'Số xe', 'Biển số', 'Tuyến', 'Cty VT', 'Tài xế', 'Ngày đi', 'Ngày về', 'Kiện', 'Giá chuyến', 'SENT/GT', 'TT cty VT', 'Trạng thái', ''],
-      rows || tableEmpty(15),
+      ['<input type="checkbox" id="cxSelectAll" class="rounded border-bordergray" title="Chọn tất cả">', 'Mã chuyến', 'Số xe', 'Biển số', 'Tuyến', 'Cty VT', 'Tài xế', 'Ngày đi', 'Ngày về', 'Kiện', ...(canViewCost ? ['Giá chuyến'] : []), 'SENT/GT', 'TT cty VT', 'Trạng thái', ''],
+      rows || tableEmpty(canViewCost ? 15 : 14),
       { align: 'center' },
     )}
     <div class="card mt-0 rounded-t-none border-t-0 -mt-6">
       <div class="card-body py-3 flex justify-between items-start flex-wrap gap-4 text-sm border-t border-light-dark">
         <span class="text-bodytext">${chuyens.length} chuyến${hasFilter ? ' (đã lọc)' : ''}</span>
-        <span><b>Tổng chi phí:</b><br>${fmtCcy(tongBy)}</span>
-        <span class="text-warning"><b>Còn nợ cty VT:</b><br>${fmtCcy(tongNo)}</span>
+        ${canViewCost ? `<span><b>Tổng chi phí:</b><br>${fmtCcy(tongBy)}</span>
+        <span class="text-warning"><b>Còn nợ cty VT:</b><br>${fmtCcy(tongNo)}</span>` : ''}
       </div>
     </div>
 
@@ -440,7 +441,7 @@ chuyenXeRoutes.get('/create', async (c) => {
         }))}
 
         <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
-          ${formField('Gi\u00e1 chuy\u1ebfn (tr\u1ea3 Cty VT)', input({ type: 'number', name: 'gia_chuyen', value: String(ch?.gia_chuyen ?? 5000) }))}
+          ${c.get('perms').canViewCost ? `${formField('Gi\u00e1 chuy\u1ebfn (tr\u1ea3 Cty VT)', input({ type: 'number', name: 'gia_chuyen', value: String(ch?.gia_chuyen ?? 5000) }))}
           ${formField('Ti\u1ec1n t\u1ec7', searchSelect({
             name: 'tien_te', placeholder: 'Tiền tệ',
             value: ch?.tien_te || 'PLN',
@@ -449,7 +450,7 @@ chuyenXeRoutes.get('/create', async (c) => {
               { value: 'EUR', label: 'EUR' },
               { value: 'USD', label: 'USD' },
             ],
-          }))}
+          }))}` : ''}
           ${formField('Tr\u1ea1ng th\u00e1i', searchSelect({
             name: 'trang_thai', placeholder: 'Trạng thái',
             value: ch?.trang_thai || 'planned',
@@ -609,7 +610,7 @@ chuyenXeRoutes.get('/create', async (c) => {
       const fd = new FormData(form);
       const body = {};
       fd.forEach((v, k) => { body[k] = v; });
-      body.gia_chuyen = Number(body.gia_chuyen) || 0;
+      if ('gia_chuyen' in body) body.gia_chuyen = Number(body.gia_chuyen) || 0;
       body.da_thanh_toan = body.da_thanh_toan ? 1 : 0;
       if (!body.ngay_den) body.ngay_den = null;
       if (!body.tai_xe_id) body.tai_xe_id = null;
@@ -754,11 +755,11 @@ chuyenXeRoutes.get('/:id', async (c) => {
       ${kpiCard('Phi\u1ebfu trong chuy\u1ebfn', String(lots.length), { hintHtml: `${totalKien} ki\u1ec7n h\u00e0ng`, icon: 'solar:box-bold-duotone', tone: 'primary' })}
       ${kpiCard('T\u1ed5ng ti\u1ec1n VT', fmtMap(sumVT), { icon: 'solar:wad-of-money-bold-duotone', tone: 'success' })}
       ${Object.keys(sumTH).length > 0 ? kpiCard('Ti\u1ec1n h\u00e0ng', fmtMap(sumTH), { icon: 'solar:box-minimalistic-bold-duotone', tone: 'warning' }) : ''}
-      ${kpiCard('Chi Cty VT', `${fmtNum(ch.gia_chuyen)} ${ch.tien_te}`, {
+      ${perms.canViewCost ? kpiCard('Chi Cty VT', `${fmtNum(ch.gia_chuyen)} ${ch.tien_te}`, {
         hintHtml: ch.da_thanh_toan ? '\u2713 \u0110\u00e3 TT' : 'Ch\u01b0a TT',
         icon: 'solar:card-transfer-bold-duotone',
         tone: ch.da_thanh_toan ? 'success' : 'error',
-      })}
+      }) : ''}
     </div>
 
     <div class="space-y-4 mb-4">
@@ -798,7 +799,7 @@ chuyenXeRoutes.get('/:id', async (c) => {
           ${infoRow('T\u00e0i x\u1ebf', esc(ch.tai_xe_ten) || '\u2014')}
           ${infoRow('Ng\u00e0y \u0111i', fmtDate(ch.ngay_di))}
           ${infoRow('Ng\u00e0y v\u1ec1', fmtDate(ch.ngay_den))}
-          ${infoRow('Gi\u00e1 chuy\u1ebfn', `<strong>${fmtNum(ch.gia_chuyen)} ${ch.tien_te}</strong>`)}
+          ${perms.canViewCost ? infoRow('Gi\u00e1 chuy\u1ebfn', `<strong>${fmtNum(ch.gia_chuyen)} ${ch.tien_te}</strong>`) : ''}
           ${infoRow('Tr\u1ea1ng th\u00e1i', TT_LABEL[ch.trang_thai] || ch.trang_thai)}
           ${infoRow('SENT/GT', esc(ch.so_sent_va_gt) || '\u2014')}
           ${infoRow('Ghi ch\u00fa', esc(ch.ghi_chu) || '\u2014')}
@@ -964,8 +965,9 @@ chuyenXeRoutes.post('/api/chuyen-xe', async (c) => {
   const xeId = String(body.xe_id || '').trim();
   const ngayDi = body.ngay_di as string;
   const ngayDen = (body.ngay_den as string) || null;
-  const giaChuyen = Number(body.gia_chuyen) || 0;
-  const tienTe = (body.tien_te as string) || 'PLN';
+  const { canViewCost } = c.get('perms');
+  let giaChuyen = canViewCost ? Number(body.gia_chuyen) || 0 : 0;
+  let tienTe = (canViewCost && (body.tien_te as string)) || 'PLN';
   const trangThai = (body.trang_thai as string) || 'planned';
   const soSentVaGT = (body.so_sent_va_gt as string) || '';
   const taiXeRaw = String(body.tai_xe_id || '').trim();
@@ -990,7 +992,11 @@ chuyenXeRoutes.post('/api/chuyen-xe', async (c) => {
   }
 
   if (id) {
-    const existing = await db.prepare('SELECT da_thanh_toan, ngay_thanh_toan FROM chuyen_xe WHERE id = ?').bind(id).first<{ da_thanh_toan: number; ngay_thanh_toan: string }>();
+    const existing = await db.prepare('SELECT da_thanh_toan, ngay_thanh_toan, gia_chuyen, tien_te FROM chuyen_xe WHERE id = ?').bind(id).first<{ da_thanh_toan: number; ngay_thanh_toan: string; gia_chuyen: number; tien_te: string }>();
+    if (!canViewCost && existing) {
+      giaChuyen = existing.gia_chuyen;
+      tienTe = existing.tien_te;
+    }
     const ngayTT = daThanhToan && (!existing || !existing.da_thanh_toan) ? todayStr() : (existing?.ngay_thanh_toan || '');
 
     await db.prepare(
@@ -1091,6 +1097,9 @@ chuyenXeRoutes.post('/api/chuyen-xe/bulk', async (c) => {
     await audit('Bulk xoá chuyến', `${deleted}/${ids.length} chuyến (bỏ qua chuyến còn phiếu)`);
     return c.json({ success: true, count: deleted, skipped: ids.length - deleted });
   }
+
+  // Paying in full writes the trip price into a phiếu chi.
+  if (body.action === 'thanh-toan' && !c.get('perms').canViewCost) return c.json({ error: 'Không có quyền thanh toán cước' }, 403);
 
   if (body.action === 'thanh-toan' || body.action === 'ung') {
     const ngay = body.ngay || todayStr();

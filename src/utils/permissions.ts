@@ -24,9 +24,13 @@ export interface EffectivePerms {
   canDelete: boolean;
   canChotSo: boolean;
   canViewLoiNhuan: boolean;
+  /** Cost price and amounts payable to carriers. Fixed by role; never overridable. */
+  canViewCost: boolean;
 }
 
-const ROLE_DEFAULTS: Record<Role, EffectivePerms> = {
+const COST_ROLES: Role[] = ['admin', 'ketoanTruong'];
+
+const ROLE_DEFAULTS: Record<Role, Omit<EffectivePerms, 'canViewCost'>> = {
   admin: {
     role: 'admin',
     canSeeAllLo: true,
@@ -96,7 +100,7 @@ export const PERM_OVERRIDE_LABELS: Record<PermOverrideKey, string> = {
   canEditTienHang: 'Sửa tiền hàng',
   canDelete: 'Xoá phiếu',
   canChotSo: 'Chốt sổ',
-  canViewLoiNhuan: 'Xem lợi nhuận',
+  canViewLoiNhuan: 'Xem lợi nhuận (chỉ Admin, Kế toán trưởng)',
 };
 
 export const OVERRIDABLE_PERM_KEYS: PermOverrideKey[] = [
@@ -132,13 +136,15 @@ export function serializeCustomPerms(overrides: CustomPermOverrides): string {
 }
 
 export function getEffectivePerms(role: Role, customPermsRaw?: string | null): EffectivePerms {
-  const base = { ...ROLE_DEFAULTS[role] };
+  const base = { ...ROLE_DEFAULTS[role], canViewCost: COST_ROLES.includes(role) };
   const overrides = parseCustomPerms(customPermsRaw);
   for (const k of OVERRIDABLE_PERM_KEYS) {
     if (typeof overrides[k] === 'boolean') {
       base[k] = overrides[k] as boolean;
     }
   }
+  // Profit is computed from costs, so an override cannot grant it to other roles.
+  base.canViewLoiNhuan = base.canViewLoiNhuan && base.canViewCost;
   return base;
 }
 
