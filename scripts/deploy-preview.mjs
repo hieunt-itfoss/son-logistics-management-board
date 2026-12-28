@@ -1,10 +1,12 @@
-// Deploy command for preview builds (non-production branches) in Workers Builds.
+// Preview command for Workers Builds (Worker Previews).
 // Gives previews their own D1 database: creates it if missing, applies
-// migrations, loads sample data once, then uploads a preview version.
-// The build's API token needs the "D1 Edit" permission.
+// migrations, loads sample data once, then runs `wrangler preview`.
+// The build's API token needs the "D1 Edit" permission, and SESSION_SECRET
+// must be set as a secret in the Previews Base settings.
 import { execFileSync } from 'node:child_process';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { experimental_readRawConfig } from 'wrangler';
 
 const PRODUCTION_BRANCH = 'master';
 const PREVIEW_DB = 'he-thong-quan-ly-db-preview';
@@ -36,9 +38,9 @@ function findPreviewId() {
   return json(['d1', 'list', '--json']).find((db) => db.name === PREVIEW_DB)?.uuid;
 }
 
-const production = readFileSync('wrangler.jsonc', 'utf8');
-const productionId = production.match(/"database_id":\s*"([^"]+)"/)?.[1];
-if (!productionId) throw new Error('No database_id found in wrangler.jsonc');
+const { rawConfig } = experimental_readRawConfig({ config: 'wrangler.jsonc' });
+const [productionDb] = rawConfig.d1_databases ?? [];
+if (!productionDb?.database_id) throw new Error('No database_id found in wrangler.jsonc');
 
 let id;
 try {
@@ -52,13 +54,20 @@ try {
   throw error;
 }
 
-const preview = production
-  .replace(/"database_name":\s*"[^"]+"/, `"database_name": "${PREVIEW_DB}"`)
-  .replace(productionId, id ?? '');
-if (!id || id === productionId || preview.includes(productionId)) {
+if (!id || id === productionDb.database_id) {
   throw new Error(`Refusing to continue: no separate database for ${PREVIEW_DB}`);
 }
-writeFileSync(CONFIG, preview);
+// Previews inherit nothing from the top level, so bindings and vars are repeated under `previews`.
+const db = { ...productionDb, database_name: PREVIEW_DB, database_id: id };
+const config = JSON.stringify(
+  { ...rawConfig, d1_databases: [db], previews: { vars: rawConfig.vars, d1_databases: [db] } },
+  null,
+  2,
+);
+if (config.includes(productionDb.database_id)) {
+  throw new Error('Refusing to continue: the preview config still names the production database');
+}
+writeFileSync(CONFIG, config);
 
 const remoteDb = ['DB', '--remote', '-c', CONFIG];
 wrangler(['d1', 'migrations', 'apply', ...remoteDb]);
@@ -74,4 +83,4 @@ if (marker.results.length === 0) {
   wrangler(['d1', 'execute', ...remoteDb, '--command', `CREATE TABLE ${SEEDED_MARKER} (id INTEGER)`, '--yes']);
 }
 
-wrangler(['versions', 'upload', '-c', CONFIG]);
+wrangler(['preview', '-c', CONFIG]);
