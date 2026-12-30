@@ -124,9 +124,9 @@ nhanVienRoutes.get('/', async (c) => {
     ${canDelete ? `
     <script>
     async function deleteNV(id, ten) {
-      if (!confirm('Xoá NV ' + ten + ' (' + id + ')?')) return;
+      if (!(await htqlConfirm('Xoá NV ' + ten + ' (' + id + ')?', { danger: true }))) return;
       const res = await fetch('/nhan-vien/api/nhan-vien/' + id + '/delete', { method: 'POST' });
-      if (res.ok) { location.reload(); } else { const err = await res.json(); alert(err.error || 'Lỗi'); }
+      if (res.ok) { location.reload(); } else { const err = await res.json(); htqlAlert(err.error || 'Lỗi'); }
     }
     </script>` : ''}
   `;
@@ -228,14 +228,14 @@ function nvFormHtml(
           dia_chi: fd.get('dia_chi') || '',
           ghi_chu: fd.get('ghi_chu') || '',
         };
-        if (!body.id || !body.ten) { alert('Mã và Họ tên bắt buộc'); return; }
+        if (!body.id || !body.ten) { htqlAlert('Mã và Họ tên bắt buộc'); return; }
         const res = await fetch('/nhan-vien/api/nhan-vien', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(body),
         });
         if (res.ok) { window.location.href = '/nhan-vien'; }
-        else { const err = await res.json(); alert(err.error || 'Lỗi'); }
+        else { const err = await res.json(); htqlAlert(err.error || 'Lỗi'); }
       });
       </script>
     </div>

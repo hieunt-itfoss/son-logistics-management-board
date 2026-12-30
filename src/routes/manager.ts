@@ -283,27 +283,27 @@ managerRoutes.get("/", async (c) => {
     document.getElementById('restoreFile')?.addEventListener('change', async function(ev) {
       const f = ev.target.files?.[0];
       if (!f) return;
-      if (!confirm('Restore sẽ thay thế dữ liệu hiện tại. Tiếp tục?')) { ev.target.value = ''; return; }
+      if (!(await htqlConfirm('Restore sẽ thay thế dữ liệu hiện tại. Tiếp tục?', { danger: true }))) { ev.target.value = ''; return; }
       const text = await f.text();
       let data;
-      try { data = JSON.parse(text); } catch { alert('File JSON không hợp lệ'); return; }
+      try { data = JSON.parse(text); } catch { htqlAlert('File JSON không hợp lệ'); return; }
       const res = await fetch('/manager/api/import-backup', {
         method: 'POST',
         headers: {'Content-Type':'application/json'},
         body: JSON.stringify(data)
       });
       const err = await res.json().catch(() => ({}));
-      if (res.ok) { alert('Đã restore backup'); location.reload(); }
-      else { alert(err.error || 'Lỗi restore'); }
+      if (res.ok) { await htqlAlert('Đã restore backup'); location.reload(); }
+      else { htqlAlert(err.error || 'Lỗi restore'); }
       ev.target.value = '';
     });
     function pickRestoreBackup() { document.getElementById('restoreFile').click(); }
     async function resetAllData() {
-      if (!confirm('Xoá TOÀN BỘ dữ liệu nghiệp vụ? (giữ tài khoản đăng nhập)')) return;
-      if (!confirm('Xác nhận lần 2: hành động không thể hoàn tác.')) return;
+      if (!(await htqlConfirm('Xoá TOÀN BỘ dữ liệu nghiệp vụ? (giữ tài khoản đăng nhập)', { danger: true }))) return;
+      if (!(await htqlConfirm('Xác nhận lần 2: hành động không thể hoàn tác.', { danger: true }))) return;
       const res = await fetch('/manager/api/reset-data', { method: 'POST' });
-      if (res.ok) { alert('Đã reset'); location.reload(); }
-      else { const err = await res.json(); alert(err.error || 'Lỗi'); }
+      if (res.ok) { await htqlAlert('Đã reset'); location.reload(); }
+      else { const err = await res.json(); htqlAlert(err.error || 'Lỗi'); }
     }
     </script>
   `
@@ -441,7 +441,7 @@ managerRoutes.get("/", async (c) => {
     async function openNvPermModal(nvId) {
       editingNvId = nvId;
       const res = await fetch('/manager/api/nhan-vien/' + encodeURIComponent(nvId) + '/perms');
-      if (!res.ok) { alert('Không tải được nhân viên'); return; }
+      if (!res.ok) { htqlAlert('Không tải được nhân viên'); return; }
       const data = await res.json();
       document.getElementById('userPermTitle').textContent = '🔐 ' + data.ten;
       document.getElementById('userPermHint').innerHTML =
@@ -522,7 +522,7 @@ managerRoutes.get("/", async (c) => {
         })
       });
       if (res.ok) { closeUserPermModal(); location.reload(); }
-      else { const err = await res.json(); alert(err.error || 'Lỗi'); }
+      else { const err = await res.json(); htqlAlert(err.error || 'Lỗi'); }
     }
     </script>
     `
@@ -620,7 +620,7 @@ managerRoutes.get("/", async (c) => {
       };
       const res = await fetch('/manager/api/users', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
       if (res.ok) { closeCreateUserModal(); location.reload(); }
-      else { const err = await res.json(); alert(err.error || 'Lỗi tạo tài khoản'); }
+      else { const err = await res.json(); htqlAlert(err.error || 'Lỗi tạo tài khoản'); }
     });
 
     function openResetPwdModal(userId, username) {
@@ -635,21 +635,21 @@ managerRoutes.get("/", async (c) => {
     async function saveResetPwd() {
       if (!resetPwdUserId) return;
       const newPwd = document.getElementById('resetPwdNew').value;
-      if (!newPwd || newPwd.length < 6) { alert('Mật khẩu phải có ít nhất 6 ký tự'); return; }
+      if (!newPwd || newPwd.length < 6) { htqlAlert('Mật khẩu phải có ít nhất 6 ký tự'); return; }
       const res = await fetch('/manager/api/users/' + encodeURIComponent(resetPwdUserId) + '/reset-password', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ password: newPwd, must_change_password: document.getElementById('resetMustChange').checked ? 1 : 0 }),
       });
       if (res.ok) { closeResetPwdModal(); location.reload(); }
-      else { const err = await res.json(); alert(err.error || 'Lỗi reset mật khẩu'); }
+      else { const err = await res.json(); htqlAlert(err.error || 'Lỗi reset mật khẩu'); }
     }
 
     async function toggleUser(userId, currentActive) {
       const action = currentActive ? 'khoá' : 'mở khoá';
-      if (!confirm('Bạn muốn ' + action + ' tài khoản này?')) return;
+      if (!(await htqlConfirm('Bạn muốn ' + action + ' tài khoản này?', { danger: !!currentActive }))) return;
       const res = await fetch('/manager/api/users/' + encodeURIComponent(userId) + '/toggle', { method: 'POST' });
       if (res.ok) { location.reload(); }
-      else { const err = await res.json(); alert(err.error || 'Lỗi'); }
+      else { const err = await res.json(); htqlAlert(err.error || 'Lỗi'); }
     }
     </script>
     `
@@ -704,7 +704,7 @@ managerRoutes.get("/", async (c) => {
     async function editNV(id) {
       editingNVId = id;
       const res = await fetch('/nhan-vien/api/nhan-vien/' + id);
-      if (!res.ok) return alert('Không tìm thấy');
+      if (!res.ok) return htqlAlert('Không tìm thấy');
       const nv = await res.json();
       document.getElementById('nvModalTitle').textContent = 'Sửa ' + nv.id;
       const f = document.getElementById('nvManagerForm');
@@ -713,9 +713,9 @@ managerRoutes.get("/", async (c) => {
       htqlOpenModal('addNVModal');
     }
     async function deleteNV(id) {
-      if (!confirm('Xoá nhân viên ' + id + '?')) return;
+      if (!(await htqlConfirm('Xoá nhân viên ' + id + '?', { danger: true }))) return;
       const res = await fetch('/nhan-vien/api/nhan-vien/' + id + '/delete', { method: 'POST' });
-      if (res.ok) { location.reload(); } else { const err = await res.json(); alert(err.error || 'Lỗi'); }
+      if (res.ok) { location.reload(); } else { const err = await res.json(); htqlAlert(err.error || 'Lỗi'); }
     }
     document.getElementById('nvManagerForm').addEventListener('submit', async (e) => {
       e.preventDefault();
@@ -724,7 +724,7 @@ managerRoutes.get("/", async (c) => {
       const res = await fetch('/nhan-vien/api/nhan-vien', {
         method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body)
       });
-      if (res.ok) { location.reload(); } else { const err = await res.json(); alert(err.error || 'Lỗi'); }
+      if (res.ok) { location.reload(); } else { const err = await res.json(); htqlAlert(err.error || 'Lỗi'); }
     });
     </script>
     `

@@ -280,10 +280,10 @@ thuChiRoutes.get('/', async (c) => {
     (function () {
       document.addEventListener('click', async function (e) {
         var del = e.target.closest('[data-del]');
-        if (!del || !confirm(del.dataset.del === 'thu' ? 'Xóa phiếu thu này?' : 'Xóa phiếu chi này?')) return;
+        if (!del || !(await htqlConfirm(del.dataset.del === 'thu' ? 'Xóa phiếu thu này?' : 'Xóa phiếu chi này?', { danger: true }))) return;
         var res = await fetch('/thu-chi/api/phieu-' + del.dataset.del + '/' + encodeURIComponent(del.dataset.id) + '/delete', { method: 'POST' });
         if (res.ok) location.reload();
-        else { var err = await res.json().catch(function () { return {}; }); alert(err.error || 'Lỗi'); }
+        else { var err = await res.json().catch(function () { return {}; }); htqlAlert(err.error || 'Lỗi'); }
       });
       var form = document.getElementById('openingForm');
       if (form) form.addEventListener('submit', async function (e) {
@@ -293,7 +293,7 @@ thuChiRoutes.get('/', async (c) => {
         }).filter(function (i) { return i.so_du !== ''; });
         var res = await fetch('/thu-chi/api/so-du-dau-ky', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ items: items }) });
         if (res.ok) location.reload();
-        else { var err = await res.json().catch(function () { return {}; }); alert(err.error || 'Lỗi'); }
+        else { var err = await res.json().catch(function () { return {}; }); htqlAlert(err.error || 'Lỗi'); }
       });
     })();
     </script>`;
@@ -572,7 +572,7 @@ thuChiRoutes.get('/doi-soat/:khachId', async (c) => {
     ${card({ title: 'Lịch sử thanh toán', body: `<div class="overflow-x-auto"><table class="htql-table w-full text-sm"><thead><tr><th>Ngày</th><th>Đầu mục</th><th>Loại</th><th class="htql-num">Số tiền</th><th class="htql-num">Bớt</th></tr></thead><tbody>${payRows || '<tr><td colspan="5">Chưa có thanh toán</td></tr>'}</tbody></table></div>` })}
     <script>
       document.getElementById('copyDoiSoat').addEventListener('click', function () {
-        navigator.clipboard.writeText(${scriptJson(message)}).then(function () { alert('Đã copy text vào clipboard!'); });
+        navigator.clipboard.writeText(${scriptJson(message)}).then(function () { htqlAlert('Đã copy text vào clipboard!'); });
       });
     </script>`;
 

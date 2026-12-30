@@ -399,7 +399,7 @@ tuyenRoutes.get('/', async (c) => {
       });
       if (!res.ok) {
         const err = await res.json();
-        alert(err.error || 'Lỗi tạo nhóm');
+        htqlAlert(err.error || 'Lỗi tạo nhóm');
         return;
       }
       const data = await res.json();
@@ -423,7 +423,7 @@ tuyenRoutes.get('/', async (c) => {
 
       const g = htqlComboboxGet('dau_muc_group');
       if (!g || !g.value) {
-        alert('Chọn hoặc tạo nhóm đầu mục VT');
+        htqlAlert('Chọn hoặc tạo nhóm đầu mục VT');
         return;
       }
       body.dau_muc_group = g.value;
@@ -437,13 +437,13 @@ tuyenRoutes.get('/', async (c) => {
       const url = editingId ? '/tuyen/api/tuyen/' + editingId : '/tuyen/api/tuyen';
       const method = editingId ? 'PUT' : 'POST';
       const res = await fetch(url, { method, headers: {'Content-Type':'application/json'}, body: JSON.stringify(body) });
-      if (res.ok) { location.reload(); } else { const err = await res.json(); alert(err.error || 'Lỗi'); }
+      if (res.ok) { location.reload(); } else { const err = await res.json(); htqlAlert(err.error || 'Lỗi'); }
     });
 
     async function editTuyen(id) {
       const res = await fetch('/tuyen/api/tuyen/' + id);
       const t = await res.json();
-      if (!t || t.error) return alert('Không tìm thấy tuyến');
+      if (!t || t.error) return htqlAlert('Không tìm thấy tuyến');
       editingId = id;
       document.getElementById('formTitle').textContent = 'Sửa tuyến';
       const form = document.getElementById('tuyenForm');
@@ -457,9 +457,9 @@ tuyenRoutes.get('/', async (c) => {
     }
 
     async function deleteTuyen(id) {
-      if (!confirm('Xóa tuyến này?')) return;
+      if (!(await htqlConfirm('Xóa tuyến này?', { danger: true }))) return;
       const res = await fetch('/tuyen/api/tuyen/' + id + '/delete', { method: 'POST' });
-      if (res.ok) { location.reload(); } else { const err = await res.json(); alert(err.error || 'Lỗi'); }
+      if (res.ok) { location.reload(); } else { const err = await res.json(); htqlAlert(err.error || 'Lỗi'); }
     }
     </script>
   `;
