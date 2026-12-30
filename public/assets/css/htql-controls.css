@@ -332,7 +332,8 @@ button.hc-title:focus-visible,
 .dark .hc-link-muted { color: var(--darklink); }
 .hc-link:disabled { opacity: 0.35; cursor: not-allowed; }
 
-.hc-time-pop { display: flex; gap: 4px; padding: 6px; }
+.hc-time-pop { padding: 6px; }
+.hc-time-cols { display: flex; gap: 4px; }
 .hc-time-col { display: flex; flex-direction: column; width: 56px; max-height: 208px; overflow-y: auto; overscroll-behavior: contain; position: relative; }
 .hc-time-col .hc-cell { flex-shrink: 0; height: 28px; }
 

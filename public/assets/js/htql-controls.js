@@ -476,6 +476,8 @@
     var node = el("div", "hc-time-pop");
     node.setAttribute("role", "dialog");
     node.setAttribute("aria-label", "Chọn giờ");
+    var cols = el("div", "hc-time-cols");
+    node.appendChild(cols);
     var columns = [24, 60].map(function (count, col) {
       var list = el("div", "hc-time-col");
       list.setAttribute("aria-label", col ? "Phút" : "Giờ");
@@ -493,9 +495,11 @@
         mark();
         if (col === 0) focusColumn(1);
       });
-      node.appendChild(list);
+      cols.appendChild(list);
       return list;
     });
+    var now = new Date();
+    node.appendChild(footer(native, pick, "Bây giờ", pad(now.getHours()) + ":" + pad(now.getMinutes())));
 
     function mark(scroll) {
       var parts = (native.value || "").split(":");
@@ -563,7 +567,19 @@
     built.wrapper.appendChild(native);
     hideNative(native);
     // Read-only inputs are skipped by form validation, so the visible field carries it.
+    // The caller's own readOnly state is kept in `locked`.
+    var locked = native.readOnly;
     native.readOnly = true;
+    Object.defineProperty(native, "readOnly", {
+      configurable: true,
+      get: function () {
+        return locked;
+      },
+      set: function (v) {
+        locked = !!v;
+        sync();
+      },
+    });
     native.inert = true;
     isolate(input);
     var picker = null;
@@ -576,11 +592,22 @@
       if (value === null) message = format.invalid;
       else if (value && native.min && value < native.min) message = "Giá trị nhỏ nhất: " + format.show(native.min);
       else if (value && native.max && value > native.max) message = "Giá trị lớn nhất: " + format.show(native.max);
+      else if (value && offStep(value)) message = "Giá trị không đúng bước cho phép";
       input.setCustomValidity(message);
     }
 
+    function offStep(value) {
+      if (!native.hasAttribute("step")) return false;
+      var probe = native.cloneNode();
+      probe.removeAttribute("readonly");
+      probe.value = value;
+      return probe.validity.stepMismatch;
+    }
+
     function sync() {
-      input.disabled = toggle.disabled = native.disabled;
+      input.disabled = native.disabled;
+      input.readOnly = locked;
+      toggle.disabled = native.disabled || locked;
       input.required = native.required;
       if (picking) return;
       input.value = format.show(native.value);
@@ -614,7 +641,7 @@
     }
 
     function open() {
-      if (native.disabled || (openPopup && openPopup.anchor === input)) return;
+      if (native.disabled || locked || (openPopup && openPopup.anchor === input)) return;
       var build = kind === "time" ? timePicker : kind === "month" ? monthPicker : calendar;
       picker = build(native, input, pick);
     }
@@ -673,7 +700,7 @@
     };
 
     hookProperties(native, ["value", "valueAsDate", "valueAsNumber", "defaultValue"], sync);
-    watch(native, { attributes: true, attributeFilter: ["disabled", "required", "min", "max", "value"] }, sync);
+    watch(native, { attributes: true, attributeFilter: ["disabled", "required", "min", "max", "step", "value"] }, sync);
     native.__hcSync = sync;
     sync();
   }
@@ -749,7 +776,7 @@
           var item = el("li", "combobox-item" + (selected ? " combobox-item-active" : ""), option.textContent);
           item.setAttribute("role", "option");
           item.setAttribute("aria-selected", selected ? "true" : "false");
-          if (option.disabled) item.setAttribute("aria-disabled", "true");
+          if (option.disabled || (parent && parent.disabled)) item.setAttribute("aria-disabled", "true");
           else item.tabIndex = -1;
           item.dataset.index = index;
           list.appendChild(item);
@@ -857,11 +884,18 @@
         e.preventDefault();
         if (native.disabled || native.readOnly) return;
         var before = native.value;
-        try {
-          if (b === up) native.stepUp();
-          else native.stepDown();
-        } catch (err) {
-          return;
+        if (native.step === "any") {
+          var next = (Number(native.value) || 0) + (b === up ? 1 : -1);
+          if (native.min !== "") next = Math.max(next, Number(native.min));
+          if (native.max !== "") next = Math.min(next, Number(native.max));
+          native.value = String(Math.round(next * 1e10) / 1e10);
+        } else {
+          try {
+            if (b === up) native.stepUp();
+            else native.stepDown();
+          } catch (err) {
+            return;
+          }
         }
         if (native.value !== before) emit(native, ["input", "change"]);
       });
