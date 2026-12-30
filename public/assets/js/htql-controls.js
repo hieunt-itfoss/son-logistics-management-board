@@ -551,7 +551,8 @@
     input.type = "text";
     input.autocomplete = "off";
     input.placeholder = format.placeholder;
-    input.inputMode = kind === "time" ? "text" : "numeric";
+    // On touch screens the picker replaces the on-screen keyboard, which would cover it.
+    input.inputMode = window.matchMedia("(pointer: coarse)").matches ? "none" : kind === "time" ? "text" : "numeric";
     input.setAttribute("aria-haspopup", "dialog");
     input.setAttribute("aria-label", native.getAttribute("aria-label") || labelText(native) || format.placeholder);
     var toggle = button("hc-toggle", null, kind === "time" ? "Chọn giờ" : kind === "month" ? "Chọn tháng" : "Chọn ngày");
