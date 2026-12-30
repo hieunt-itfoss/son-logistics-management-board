@@ -199,7 +199,7 @@ async function renderForm(c: AppContext, editId: string) {
           body: JSON.stringify(body),
         });
         if (res.ok) window.location.href = '/thu-chi';
-        else { var err = await res.json().catch(function () { return {}; }); alert(err.error || 'Lỗi'); }
+        else { var err = await res.json().catch(function () { return {}; }); htqlAlert(err.error || 'Lỗi'); }
       });
 
       render();

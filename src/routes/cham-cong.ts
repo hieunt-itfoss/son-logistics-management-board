@@ -105,7 +105,7 @@ chamCongRoutes.get('/', async (c) => {
       const res = await fetch('/cham-cong/api/cham-cong', {
         method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body)
       });
-      if (res.ok) { location.reload(); } else { const err = await res.json(); alert(err.error || 'Lỗi'); }
+      if (res.ok) { location.reload(); } else { const err = await res.json(); htqlAlert(err.error || 'Lỗi'); }
     });
     </script>
     ` : ''}

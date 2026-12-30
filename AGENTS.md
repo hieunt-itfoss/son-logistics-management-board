@@ -49,6 +49,7 @@ he-thong-quan-ly/
 
 ## ANTI-PATTERNS
 - **NEVER** reference `tai_xe` table - renamed to `nhan_vien WHERE vai_tro = 'laixe'`
+- **NEVER** use `alert()` / `confirm()` / `prompt()` - use `htqlAlert` / `htqlConfirm` / `htqlPrompt` (see DESIGN.md "Form controls")
 - **NEVER** use `as any`, `@ts-ignore`, `@ts-expect-error`
 - **NEVER** construct cookie strings manually - use `setSessionCookie()` / `clearSessionCookie()` from middleware
 - **NEVER** use Node.js APIs (Workers runtime) - use Web Crypto, not crypto

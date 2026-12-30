@@ -86,7 +86,7 @@ dauMucRoutes.get('/', async (c) => {
         var res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
         if (res.ok) return location.reload();
         var err = await res.json().catch(function () { return {}; });
-        alert(err.error || 'Lỗi');
+        htqlAlert(err.error || 'Lỗi');
       }
 
       cancel.addEventListener('click', function () { fill(null); });

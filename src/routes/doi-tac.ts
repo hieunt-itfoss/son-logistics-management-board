@@ -365,15 +365,15 @@ function bulkScript(prefix: string, noun: string, api: string): string {
       if(e.target.id==='${prefix}SelectAll' || e.target.classList.contains('${prefix}-check')) updateBar();
     });
     window.${prefix}ClearSel=function(){ document.querySelectorAll('.${prefix}-check,#${prefix}SelectAll').forEach(function(cb){cb.checked=false;}); updateBar(); };
-    window.${prefix}BulkDelete=function(){
-      var s=selected(); if(!s.length||!confirm('Xoá '+s.length+' ${noun} đã chọn?')) return;
+    window.${prefix}BulkDelete=async function(){
+      var s=selected(); if(!s.length||!(await htqlConfirm('Xoá '+s.length+' ${noun} đã chọn?',{danger:true}))) return;
       Promise.all(s.map(function(cb){
         return fetch('${api}'+encodeURIComponent(cb.value),{method:'DELETE'}).then(function(r){
           return r.ok ? {ok:true} : r.text().then(function(t){return {ok:false,id:cb.value,err:t};});
         });
-      })).then(function(results){
+      })).then(async function(results){
         var fail=results.filter(function(x){return !x.ok;});
-        if(fail.length) alert('Không xoá được '+fail.length+' ${noun}:\\n'+fail.map(function(x){return x.id+': '+x.err;}).join('\\n'));
+        if(fail.length) await htqlAlert('Không xoá được '+fail.length+' ${noun}:\\n'+fail.map(function(x){return x.id+': '+x.err;}).join('\\n'));
         if(fail.length < results.length) location.reload();
       });
     };
@@ -401,7 +401,7 @@ const KH_BULK_SCRIPT = `<script>
         var blocks=s.map(function(cb){ return dsText(JSON.parse(cb.dataset.ds)); });
         var all=blocks.join('\\n\\n──────────\\n\\n');
         if(mode==='copy'){
-          navigator.clipboard.writeText(all).then(function(){ alert('Đã copy đối soát '+s.length+' khách'); },function(){ prompt('Copy thủ công:',all); });
+          navigator.clipboard.writeText(all).then(function(){ htqlAlert('Đã copy đối soát '+s.length+' khách'); },function(){ htqlPrompt('Copy thủ công:',all); });
         } else {
           var w=window.open('','_blank');
           w.document.write('<pre style="font:14px/1.5 monospace;padding:20px;white-space:pre-wrap">'+all.replace(/</g,'&lt;')+'</pre>');
@@ -417,7 +417,7 @@ const KH_BULK_SCRIPT = `<script>
           window.open('viber://chat?number='+encodeURIComponent(sdt),'_blank');
         });
         var noSdt=s.filter(function(cb){return !JSON.parse(cb.dataset.ds).sdt;}).length;
-        if(noSdt) alert(noSdt+' khách chưa có SĐT, đã bỏ qua.');
+        if(noSdt) htqlAlert(noSdt+' khách chưa có SĐT, đã bỏ qua.');
       };
 })();
 </script>`;
@@ -539,12 +539,12 @@ function partnerModals(): string {
       htqlOpenModal('khModal');
     }
     function closeKhModal() { htqlCloseModal('khModal'); }
-    function deleteKh() {
+    async function deleteKh() {
       const id = document.getElementById('kh_id').value;
-      if (!id || !confirm('Xoá khách hàng này?')) return;
+      if (!id || !(await htqlConfirm('Xoá khách hàng này?', { danger: true }))) return;
       fetch('/doi-tac/api/khach-hang/' + id, { method: 'DELETE' }).then(r => {
         if (r.ok) { closeKhModal(); location.reload(); }
-        else { r.text().then(t => alert('Lỗi: ' + t)); }
+        else { r.text().then(t => htqlAlert('Lỗi: ' + t)); }
       });
     }
 
@@ -569,12 +569,12 @@ function partnerModals(): string {
       htqlOpenModal('hangModal');
     }
     function closeHangModal() { htqlCloseModal('hangModal'); }
-    function deleteHang() {
+    async function deleteHang() {
       const id = document.getElementById('hang_id').value;
-      if (!id || !confirm('Xoá hãng này?')) return;
+      if (!id || !(await htqlConfirm('Xoá hãng này?', { danger: true }))) return;
       fetch('/doi-tac/api/hang/' + id, { method: 'DELETE' }).then(r => {
         if (r.ok) { closeHangModal(); location.reload(); }
-        else { r.text().then(t => alert('Lỗi: ' + t)); }
+        else { r.text().then(t => htqlAlert('Lỗi: ' + t)); }
       });
     }
 
@@ -603,12 +603,12 @@ function partnerModals(): string {
       htqlOpenModal('ctyModal');
     }
     function closeCtyModal() { htqlCloseModal('ctyModal'); }
-    function deleteCty() {
+    async function deleteCty() {
       const id = document.getElementById('cty_id').value;
-      if (!id || !confirm('Xoá công ty VT này?')) return;
+      if (!id || !(await htqlConfirm('Xoá công ty VT này?', { danger: true }))) return;
       fetch('/doi-tac/api/cty-vt/' + id, { method: 'DELETE' }).then(r => {
         if (r.ok) { closeCtyModal(); location.reload(); }
-        else { r.text().then(t => alert('Lỗi: ' + t)); }
+        else { r.text().then(t => htqlAlert('Lỗi: ' + t)); }
       });
     }
 
@@ -839,12 +839,13 @@ doiTacRoutes.get('/in-cong-no', async (c) => {
     .join('');
 
   return c.html(`<!doctype html><html lang="vi"><head><meta charset="utf-8"><title>Công nợ ${who} - ${fmtDay(todayStr())}</title>
+    <link rel="stylesheet" href="/assets/css/htql-controls.css">
     <style>
       body{font:13px/1.45 system-ui,sans-serif;margin:24px;color:#111}
       header{display:flex;align-items:center;gap:12px;border-bottom:2px solid #111;padding-bottom:8px}
       header img{height:40px} h1{font-size:18px;margin:0} h2{font-size:15px;margin:18px 0 6px} small{font-weight:400;color:#555}
       table{width:100%;border-collapse:collapse} th,td{border:1px solid #bbb;padding:3px 6px;text-align:left;vertical-align:top} .n{text-align:right}
-      .bar{margin:12px 0;display:flex;gap:16px;align-items:center} .last{display:none;color:#555} body.show-last .last{display:block}
+      .bar{margin:12px 0;display:flex;gap:16px;align-items:center} .bar button{font:inherit;font-weight:600;padding:7px 14px;border:0;border-radius:6px;background:#5d87ff;color:#fff;cursor:pointer} .bar label{display:flex;gap:6px;align-items:center;cursor:pointer} .last{display:none;color:#555} body.show-last .last{display:block}
       section{page-break-inside:avoid} @media print{.bar{display:none}}
     </style></head><body>
     <header><img src="/assets/images/logos/logoIcon.svg" alt="SonLogistics"><div><h1>SonLogistics — Báo cáo công nợ ${who}</h1><div>Ngày in: ${fmtDay(todayStr())}</div></div></header>

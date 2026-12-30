@@ -212,7 +212,7 @@ window.htqlNhap = function (data) {
     if (!kind) return;
     var key = e.target.getAttribute("data-for");
     var raw = isCash ? r.ten : kind === "hang" ? r.rawGui : r.rawNhan;
-    var name = prompt(kind === "hang" ? "Tên hãng mới" : "Tên khách mới", raw);
+    var name = await htqlPrompt(kind === "hang" ? "Tên hãng mới" : "Tên khách mới", raw);
     if (!name) return;
     var res = await fetch("/lo-hang/api/quick-create/" + kind, {
       method: "POST",
@@ -220,7 +220,7 @@ window.htqlNhap = function (data) {
       body: JSON.stringify({ ten: name }),
     });
     var made = await res.json().catch(function () { return {}; });
-    if (!res.ok) return alert(made.error || "Không tạo được");
+    if (!res.ok) return htqlAlert(made.error || "Không tạo được");
     (kind === "hang" ? data.hang : data.kh).push({ id: made.value, ten: name, gia: "" });
     // The same written name on other rows now has a match too.
     rows.forEach(function (other) {

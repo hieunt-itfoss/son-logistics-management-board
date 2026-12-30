@@ -313,46 +313,46 @@ chuyenXeRoutes.get('/', async (c) => {
       if (res.ok) {
         const data = await res.json();
         if (action === 'delete' && data.skipped > 0) {
-          alert('Đã xóa ' + data.count + ' chuyến. Bỏ qua ' + data.skipped + ' chuyến còn phiếu hàng.');
+          await htqlAlert('Đã xóa ' + data.count + ' chuyến. Bỏ qua ' + data.skipped + ' chuyến còn phiếu hàng.');
         }
         location.reload();
       } else {
         const err = await res.json();
-        alert(err.error || 'Lỗi');
+        htqlAlert(err.error || 'Lỗi');
       }
     }
 
-    window.cxBulkDaVe = function() {
+    window.cxBulkDaVe = async function() {
       const ids = cxSelectedIds();
       if (!ids.length) return;
-      const ngay = prompt('Ngày về cho ' + ids.length + ' chuyến (YYYY-MM-DD), để trống = hôm nay:', new Date().toISOString().slice(0, 10));
+      const ngay = await htqlPrompt('Ngày về cho ' + ids.length + ' chuyến (để trống = hôm nay):', new Date().toISOString().slice(0, 10), { type: 'date' });
       if (ngay === null) return;
       cxBulkPost('da-ve', { ngay: ngay || undefined });
     };
 
-    window.cxBulkThanhToan = function() {
+    window.cxBulkThanhToan = async function() {
       const ids = cxSelectedIds();
       if (!ids.length) return;
-      if (!confirm('Tạo phiếu chi thanh toán cước cho ' + ids.length + ' chuyến?')) return;
-      const ngay = prompt('Ngày phiếu chi (YYYY-MM-DD), để trống = hôm nay:', new Date().toISOString().slice(0, 10));
+      if (!(await htqlConfirm('Tạo phiếu chi thanh toán cước cho ' + ids.length + ' chuyến?'))) return;
+      const ngay = await htqlPrompt('Ngày phiếu chi (để trống = hôm nay):', new Date().toISOString().slice(0, 10), { type: 'date' });
       if (ngay === null) return;
       cxBulkPost('thanh-toan', { ngay: ngay || undefined, hinhThuc: 'TM' });
     };
 
-    window.cxBulkUng = function() {
+    window.cxBulkUng = async function() {
       const ids = cxSelectedIds();
       if (!ids.length) return;
-      const soTien = prompt('Số tiền ứng cước cho mỗi chuyến (PLN/EUR theo chuyến):');
+      const soTien = await htqlPrompt('Số tiền ứng cước cho mỗi chuyến (PLN/EUR theo chuyến):', '', { type: 'number' });
       if (soTien === null || !soTien.trim()) return;
-      const ngay = prompt('Ngày phiếu chi (YYYY-MM-DD), để trống = hôm nay:', new Date().toISOString().slice(0, 10));
+      const ngay = await htqlPrompt('Ngày phiếu chi (để trống = hôm nay):', new Date().toISOString().slice(0, 10), { type: 'date' });
       if (ngay === null) return;
       cxBulkPost('ung', { soTien: Number(soTien), ngay: ngay || undefined, hinhThuc: 'TM' });
     };
 
-    window.cxBulkDelete = function() {
+    window.cxBulkDelete = async function() {
       const ids = cxSelectedIds();
       if (!ids.length) return;
-      if (!confirm('Xóa ' + ids.length + ' chuyến? Chuyến còn phiếu hàng sẽ bị bỏ qua.')) return;
+      if (!(await htqlConfirm('Xóa ' + ids.length + ' chuyến? Chuyến còn phiếu hàng sẽ bị bỏ qua.', { danger: true }))) return;
       cxBulkPost('delete');
     };
     </script>
@@ -590,7 +590,7 @@ chuyenXeRoutes.get('/create', async (c) => {
       });
       if (!res.ok) {
         const err = await res.json();
-        alert(err.error || 'L\u1ed7i t\u1ea1o xe');
+        htqlAlert(err.error || 'L\u1ed7i t\u1ea1o xe');
         return;
       }
       const data = await res.json();
@@ -625,15 +625,15 @@ chuyenXeRoutes.get('/create', async (c) => {
         window.location.href = '/chuyen-xe/' + (data.id || editId);
       } else {
         const err = await res.json();
-        alert(err.error || 'L\u1ed7i');
+        htqlAlert(err.error || 'L\u1ed7i');
       }
     });
 
     document.getElementById('btnDel')?.addEventListener('click', async () => {
-      if (!confirm('X\u00f3a chuy\u1ebfn ' + editId + '? Phi\u1ebfu thu\u1ed9c chuy\u1ebfn s\u1ebd KH\u00d4NG b\u1ecb xo\u00e1.')) return;
+      if (!(await htqlConfirm('X\u00f3a chuy\u1ebfn ' + editId + '? Phi\u1ebfu thu\u1ed9c chuy\u1ebfn s\u1ebd KH\u00d4NG b\u1ecb xo\u00e1.', { danger: true }))) return;
       const res = await fetch('/chuyen-xe/api/chuyen-xe/' + editId + '/delete', { method: 'POST' });
       if (res.ok) window.location.href = '/chuyen-xe';
-      else { const err = await res.json(); alert(err.error || 'L\u1ed7i'); }
+      else { const err = await res.json(); htqlAlert(err.error || 'L\u1ed7i'); }
     });
     </script>
   `;
@@ -811,7 +811,7 @@ chuyenXeRoutes.get('/:id', async (c) => {
     async function toggleTT() {
       const res = await fetch('/chuyen-xe/api/chuyen-xe/${esc(id)}/toggle-thanh-toan', { method: 'POST' });
       if (res.ok) location.reload();
-      else { const err = await res.json(); alert(err.error || 'L\u1ed7i'); }
+      else { const err = await res.json(); htqlAlert(err.error || 'L\u1ed7i'); }
     }
 
     (function () {
@@ -855,7 +855,7 @@ chuyenXeRoutes.get('/:id', async (c) => {
           method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rows: payload }),
         });
         if (res.ok) location.reload();
-        else { saveBtn.disabled = false; var err = await res.json().catch(function () { return {}; }); alert(err.error || 'L\u1ed7i'); }
+        else { saveBtn.disabled = false; var err = await res.json().catch(function () { return {}; }); htqlAlert(err.error || 'L\u1ed7i'); }
       });
     })();
     </script>

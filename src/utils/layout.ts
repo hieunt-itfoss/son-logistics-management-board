@@ -142,6 +142,7 @@ export function layout(
   <title>${title} - Hệ thống Quản lý</title>
   <link rel="stylesheet" href="/assets/tailwind/tailwind.css">
   <link rel="stylesheet" href="/assets/css/theme.css">
+  <link rel="stylesheet" href="/assets/css/htql-controls.css">
   <link rel="icon" href="/favicon.ico" type="image/x-icon">
   <script>
     (function () {
@@ -209,6 +210,7 @@ export function layout(
 
   <script src="/assets/js/app.init.js"></script>
   <script src="/assets/js/htql-modal.js"></script>
+  <script src="/assets/js/htql-controls.js"></script>
   <script src="/assets/js/htql-table.js"></script>
   <script src="/assets/js/htql-combobox.js"></script>
   <script src="https://code.iconify.design/iconify-icon/2.1.0/iconify-icon.min.js"></script>

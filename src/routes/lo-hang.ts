@@ -778,12 +778,12 @@ loHangRoutes.get('/', async (c) => {
     if (action === 'tra-hang') confirmMsg = 'Đánh dấu đã trả hàng cho ' + ids.length + ' phiếu?';
     else if (action === 'duplicate') confirmMsg = 'Sao chép ' + ids.length + ' phiếu?';
     else if (action === 'delete') confirmMsg = 'XOÁ ' + ids.length + ' phiếu? Không thể hoàn tác.';
-    if (confirmMsg && !confirm(confirmMsg)) return;
+    if (confirmMsg && !(await htqlConfirm(confirmMsg, { danger: action === 'delete' }))) return;
     const res = await fetch('/lo-hang/api/lo-hang/bulk', {
       method: 'POST', headers: {'Content-Type':'application/json'},
       body: JSON.stringify({ action, ids })
     });
-    if (res.ok) { location.reload(); } else { const err = await res.json(); alert(err.error || 'Lỗi'); }
+    if (res.ok) { location.reload(); } else { const err = await res.json(); htqlAlert(err.error || 'Lỗi'); }
   }
 
   function bulkSelectedIds() {
@@ -792,24 +792,24 @@ loHangRoutes.get('/', async (c) => {
 
   async function bulkGanNguoiThu() {
     const ids = bulkSelectedIds(); if (!ids.length) return;
-    const nguoiThu = prompt('Nhập tên người thu cho ' + ids.length + ' phiếu:');
+    const nguoiThu = await htqlPrompt('Nhập tên người thu cho ' + ids.length + ' phiếu:');
     if (nguoiThu === null) return;
     const res = await fetch('/lo-hang/api/lo-hang/bulk', {
       method: 'POST', headers: {'Content-Type':'application/json'},
       body: JSON.stringify({ action: 'gan-nguoi-thu', ids, nguoiThu })
     });
-    if (res.ok) location.reload(); else alert((await res.json()).error || 'Lỗi');
+    if (res.ok) location.reload(); else htqlAlert((await res.json()).error || 'Lỗi');
   }
 
   async function bulkGanChuyen() {
     const ids = bulkSelectedIds(); if (!ids.length) return;
-    const chuyenId = prompt('Nhập MÃ CHUYẾN đích để gán ' + ids.length + ' phiếu vào (vd: W260526-50).\\nPhiếu đang ở nhóm chờ xe (CX) sẽ tự đổi mã sang chuyến này:');
+    const chuyenId = await htqlPrompt('Nhập MÃ CHUYẾN đích để gán ' + ids.length + ' phiếu vào (vd: W260526-50).\\nPhiếu đang ở nhóm chờ xe (CX) sẽ tự đổi mã sang chuyến này:');
     if (!chuyenId) return;
     const res = await fetch('/lo-hang/api/lo-hang/bulk', {
       method: 'POST', headers: {'Content-Type':'application/json'},
       body: JSON.stringify({ action: 'gan-chuyen', ids, chuyenXeId: chuyenId.trim() })
     });
-    if (res.ok) location.reload(); else alert((await res.json()).error || 'Lỗi');
+    if (res.ok) location.reload(); else htqlAlert((await res.json()).error || 'Lỗi');
   }
 
   function bulkExportCsv() {
@@ -834,14 +834,14 @@ loHangRoutes.get('/', async (c) => {
     const chuyens = Array.from(new Set(Array.from(document.querySelectorAll('.lo-check:checked')).map(cb => {
       const tr = cb.closest('tr'); return tr ? tr.getAttribute('data-group') : null;
     }).filter(Boolean)));
-    if (!chuyens.length) { alert('Không xác định được chuyến của các phiếu đã chọn.'); return; }
-    const ngay = prompt('Ngày về cho ' + chuyens.length + ' chuyến (YYYY-MM-DD), để trống = hôm nay:', new Date().toISOString().slice(0,10));
+    if (!chuyens.length) { htqlAlert('Không xác định được chuyến của các phiếu đã chọn.'); return; }
+    const ngay = await htqlPrompt('Ngày về cho ' + chuyens.length + ' chuyến (để trống = hôm nay):', new Date().toISOString().slice(0,10), { type: 'date' });
     if (ngay === null) return;
     const res = await fetch('/chuyen-xe/api/chuyen-xe/bulk', {
       method: 'POST', headers: {'Content-Type':'application/json'},
       body: JSON.stringify({ action: 'da-ve', ids: chuyens, ngay: ngay || undefined })
     });
-    if (res.ok) location.reload(); else alert((await res.json()).error || 'Lỗi');
+    if (res.ok) location.reload(); else htqlAlert((await res.json()).error || 'Lỗi');
   }
 
   async function bulkThanhToan() {
@@ -860,14 +860,13 @@ loHangRoutes.get('/', async (c) => {
       var label = (td.textContent || '').trim() || fval;
       if (!map.has(fval)) map.set(fval, label);
     });
-    if (map.size === 0) { alert('Không có giá trị để lọc ở cột này (trong trang hiện tại).'); return; }
+    if (map.size === 0) { htqlAlert('Không có giá trị để lọc ở cột này (trong trang hiện tại).'); return; }
     var pop = document.createElement('div');
-    pop.className = 'htql-colfilter-pop';
-    pop.style.cssText = 'position:absolute;z-index:70;background:#fff;border:1px solid #ccc;border-radius:8px;box-shadow:0 4px 16px rgba(0,0,0,.18);padding:8px;min-width:200px;max-height:300px;overflow:auto;font-size:13px';
+    pop.className = 'htql-colfilter-pop absolute z-[70] min-w-[200px] max-h-[300px] overflow-auto rounded-md border border-bordergray dark:border-darkborder bg-white dark:bg-darkgray text-dark dark:text-white text-sm shadow-md dark:shadow-dark-md p-2';
     var items = Array.from(map.entries());
-    pop.innerHTML = '<input type="text" placeholder="Tìm..." class="cf-search" style="width:100%;padding:4px 6px;border:1px solid #ddd;border-radius:4px;margin-bottom:6px">' +
+    pop.innerHTML = '<input type="text" placeholder="Tìm..." class="cf-search form-control w-full mb-1.5">' +
       '<div class="cf-list">' + items.map(function(e){
-        return '<div class="cf-item" data-v="' + e[0].replace(/"/g,'&quot;') + '" style="padding:4px 6px;cursor:pointer;border-radius:4px">' + (e[1].replace(/</g,'&lt;')) + '</div>';
+        return '<div class="cf-item combobox-item rounded" data-v="' + e[0].replace(/"/g,'&quot;') + '">' + (e[1].replace(/</g,'&lt;')) + '</div>';
       }).join('') + '</div>';
     document.body.appendChild(pop);
     var r = ev.target.getBoundingClientRect();
@@ -878,8 +877,6 @@ loHangRoutes.get('/', async (c) => {
       pop.querySelectorAll('.cf-item').forEach(function(it){ it.style.display = it.textContent.toLowerCase().includes(q) ? '' : 'none'; });
     });
     pop.querySelectorAll('.cf-item').forEach(function(it){
-      it.addEventListener('mouseenter', function(){ it.style.background = '#eef2ff'; });
-      it.addEventListener('mouseleave', function(){ it.style.background = ''; });
       it.addEventListener('click', function(){ htqlAddColFilter(col, it.getAttribute('data-v')); });
     });
     setTimeout(function(){
@@ -931,7 +928,7 @@ loHangRoutes.get('/', async (c) => {
     const type = getImportType();
     const text = document.getElementById('importText').value.trim();
     const excelB64 = window.importExcelB64 || '';
-    if (!text && !excelB64) { alert('Chọn file Excel (.xlsx) hoặc dán dữ liệu từ Excel'); return; }
+    if (!text && !excelB64) { htqlAlert('Chọn file Excel (.xlsx) hoặc dán dữ liệu từ Excel'); return; }
     const payload = { type };
     if (excelB64) payload.excelBase64 = excelB64;
     else payload.text = text;
@@ -941,7 +938,7 @@ loHangRoutes.get('/', async (c) => {
       body: JSON.stringify(payload)
     });
     const data = await res.json();
-    if (!res.ok) { alert(data.error || 'Lỗi'); return; }
+    if (!res.ok) { htqlAlert(data.error || 'Lỗi'); return; }
     window.importPreview = data;
     const el = document.getElementById('importPreview');
     let h = '<div class="text-sm space-y-3">';
@@ -969,8 +966,8 @@ loHangRoutes.get('/', async (c) => {
   }
   async function confirmImport() {
     const preview = window.importPreview;
-    if (!preview?.valid?.length) { alert('Chưa có dữ liệu hợp lệ'); return; }
-    if (!confirm('Import ' + preview.valid.length + ' bản ghi?')) return;
+    if (!preview?.valid?.length) { htqlAlert('Chưa có dữ liệu hợp lệ'); return; }
+    if (!(await htqlConfirm('Import ' + preview.valid.length + ' bản ghi?'))) return;
     const res = await fetch('/lo-hang/api/import/confirm', {
       method: 'POST',
       headers: {'Content-Type':'application/json'},
@@ -980,17 +977,17 @@ loHangRoutes.get('/', async (c) => {
     if (res.ok) {
       var msg = 'Đã import ' + (data.imported || 0) + ' bản ghi';
       if (data.skipped > 0) msg += '\\n(Bỏ qua ' + data.skipped + ' dòng do thiếu KH/Hãng)';
-      alert(msg);
+      await htqlAlert(msg);
       location.reload();
     } else {
-      alert(data.error || 'Lỗi import');
+      htqlAlert(data.error || 'Lỗi import');
     }
   }
   function readImportFile(file) {
     if (!file) return;
     const name = (file.name || '').toLowerCase();
     if (!name.endsWith('.xlsx') && !name.endsWith('.xls')) {
-      alert('Chỉ hỗ trợ file Excel (.xlsx, .xls)');
+      htqlAlert('Chỉ hỗ trợ file Excel (.xlsx, .xls)');
       return;
     }
     const r = new FileReader();
@@ -1006,7 +1003,7 @@ loHangRoutes.get('/', async (c) => {
       if (btn) btn.disabled = true;
       parseImport();
     };
-    r.onerror = () => alert('Không đọc được file');
+    r.onerror = () => htqlAlert('Không đọc được file');
     r.readAsArrayBuffer(file);
   }
 
@@ -1048,13 +1045,13 @@ loHangRoutes.get('/', async (c) => {
       payload.loaiTien = document.getElementById('bulkTTLoai').value;
       payload.hinhThuc = document.getElementById('bulkTTHinhThuc').value;
       var today = new Date().toISOString().slice(0,10);
-      if (payload.ngay < today && !confirm('Ngày ' + payload.ngay + ' là ngày quá khứ. Thêm phiếu thu sẽ LÀM THAY ĐỔI số dư/chốt sổ các ngày sau đó. Tiếp tục?')) return;
+      if (payload.ngay < today && !(await htqlConfirm('Ngày ' + payload.ngay.split('-').reverse().join('/') + ' là ngày quá khứ. Thêm phiếu thu sẽ LÀM THAY ĐỔI số dư/chốt sổ các ngày sau đó. Tiếp tục?'))) return;
     }
     var res = await fetch('/lo-hang/api/lo-hang/bulk-thanh-toan', {
       method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(payload)
     });
-    if (res.ok) { var d = await res.json(); alert(ngoaiSo ? ('Đã đánh dấu TT ngoài sổ ' + d.count + ' phiếu') : ('Đã tạo ' + d.soPhieuThu + ' phiếu thu (ngày ' + d.ngay + ')')); location.reload(); }
-    else { alert((await res.json()).error || 'Lỗi'); }
+    if (res.ok) { var d = await res.json(); await htqlAlert(ngoaiSo ? ('Đã đánh dấu TT ngoài sổ ' + d.count + ' phiếu') : ('Đã tạo ' + d.soPhieuThu + ' phiếu thu (ngày ' + d.ngay + ')')); location.reload(); }
+    else { htqlAlert((await res.json()).error || 'Lỗi'); }
   };
   </script>
 
@@ -1240,7 +1237,7 @@ loHangRoutes.get('/', async (c) => {
         var type = getImportType();
         var text = document.getElementById('importText').value.trim();
         var excelB64 = window.importExcelB64 || '';
-        if (!text && !excelB64) { alert('Chọn file Excel (.xlsx) hoặc dán dữ liệu từ Excel'); return; }
+        if (!text && !excelB64) { htqlAlert('Chọn file Excel (.xlsx) hoặc dán dữ liệu từ Excel'); return; }
         var payload = { type: type };
         if (excelB64) payload.excelBase64 = excelB64;
         else payload.text = text;
@@ -1250,7 +1247,7 @@ loHangRoutes.get('/', async (c) => {
           body: JSON.stringify(payload)
         });
         var data = await res.json();
-        if (!res.ok) { alert(data.error || 'Lỗi'); return; }
+        if (!res.ok) { htqlAlert(data.error || 'Lỗi'); return; }
         window.importPreview = data;
         var el = document.getElementById('importPreview');
         var validCount = data.valid?.length || 0;

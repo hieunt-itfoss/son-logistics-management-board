@@ -197,7 +197,7 @@ function formScript(slipId: string): string {
         body: JSON.stringify(body),
       });
       var data = await res.json().catch(function () { return {}; });
-      if (!res.ok) { alert(data.error || 'Lỗi'); return; }
+      if (!res.ok) { htqlAlert(data.error || 'Lỗi'); return; }
       if (SLIP_ID) location.reload();
       else window.location.href = '/lo-hang/' + encodeURIComponent(data.id);
     });
@@ -458,10 +458,10 @@ loHangFormRoutes.get('/:id', async (c) => {
     content += formScript(id);
     content += `<script>
       async function deleteSlip() {
-        if (!confirm('Xoá phiếu ' + ${scriptJson(id)} + '?')) return;
+        if (!(await htqlConfirm('Xoá phiếu ' + ${scriptJson(id)} + '?', { danger: true }))) return;
         var res = await fetch('/lo-hang/api/lo-hang/' + encodeURIComponent(${scriptJson(id)}), { method: 'DELETE' });
         if (res.ok) window.location.href = '/lo-hang';
-        else { var err = await res.json().catch(function () { return {}; }); alert(err.error || 'Lỗi'); }
+        else { var err = await res.json().catch(function () { return {}; }); htqlAlert(err.error || 'Lỗi'); }
       }
     </script>`;
   }

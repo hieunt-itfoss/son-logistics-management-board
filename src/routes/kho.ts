@@ -249,14 +249,14 @@ khoRoutes.get('/', async (c) => {
 
     async function bulkXuatKho() {
       if (selectedKho.size === 0) return;
-      if (!confirm('Đánh dấu ' + selectedKho.size + ' phiếu = đã trả hàng đủ?')) return;
+      if (!(await htqlConfirm('Đánh dấu ' + selectedKho.size + ' phiếu = đã trả hàng đủ?'))) return;
       const ids = Array.from(selectedKho);
       const res = await fetch('/kho/api/kho/bulk-xuat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ids })
       });
-      if (res.ok) { location.reload(); } else { const e = await res.json(); alert(e.error || 'Lỗi'); }
+      if (res.ok) { location.reload(); } else { const e = await res.json(); htqlAlert(e.error || 'Lỗi'); }
     }
 
     async function bulkTinhPhi() {
@@ -269,10 +269,10 @@ khoRoutes.get('/', async (c) => {
       });
       if (res.ok) {
         const data = await res.json();
-        if (data.created === 0) { alert('Không có phiếu nào còn phí lưu kho chưa tính'); return; }
-        alert('Đã ghi nợ ' + data.created + ' khoản phí lưu kho');
+        if (data.created === 0) { htqlAlert('Không có phiếu nào còn phí lưu kho chưa tính'); return; }
+        await htqlAlert('Đã ghi nợ ' + data.created + ' khoản phí lưu kho');
         location.reload();
-      } else { const e = await res.json(); alert(e.error || 'Lỗi'); }
+      } else { const e = await res.json(); htqlAlert(e.error || 'Lỗi'); }
     }
 
     function showUpdateForm(id, soKien, daTra) {
@@ -302,7 +302,7 @@ khoRoutes.get('/', async (c) => {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ id, da_tra_hang, ly_do_thieu })
       });
-      if (res.ok) { location.reload(); } else { const err = await res.json(); alert(err.error || 'Lỗi'); }
+      if (res.ok) { location.reload(); } else { const err = await res.json(); htqlAlert(err.error || 'Lỗi'); }
     });
     </script>
   `;
