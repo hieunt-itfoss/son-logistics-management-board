@@ -2,9 +2,19 @@ import { Hono } from 'hono';
 import type { Env, AppVariables } from '../types';
 import { layout } from '../utils/layout';
 import { kpiCard, panelCard, th } from '../utils/ui';
-import { computeReceivables, computeFundBalance, computePayablesVT } from '../utils/finance';
+import { addCcy, computeFundBalance, type CcyMap } from '../utils/finance';
+import { loadDauMuc } from '../utils/dau-muc';
+import { loadCarrierLedger, loadLedger, payableRemaining, summarizeByCustomer } from '../utils/ledger';
+import { addDays, todayStr } from '../utils/dates';
 
 export const dashboardRoutes = new Hono<{ Bindings: Env; Variables: AppVariables }>();
+
+interface CashRow {
+  ngay: string;
+  dau_muc: string;
+  tien_te: string;
+  so_tien: number;
+}
 
 const TT_LABEL: Record<string, string> = {
   planned: 'Kế hoạch',
@@ -113,7 +123,7 @@ dashboardRoutes.get('/', async (c) => {
             body: `<div class="htql-ops-mini">
               <div class="htql-ops-mini-item"><div class="value text-dark dark:text-white" id="ops-cargo">-</div><div class="label">Phiếu hàng</div></div>
               <div class="htql-ops-mini-item"><div class="value text-warning" id="ops-warehouse">-</div><div class="label">Kiện lưu kho</div></div>
-              <div class="htql-ops-mini-item"><div class="value text-error" id="ops-payable-vt">-</div><div class="label">Nợ cty VT</div></div>
+              ${perms.canViewCost ? '<div class="htql-ops-mini-item"><div class="value text-error" id="ops-payable-vt">-</div><div class="label">Nợ cty VT</div></div>' : ''}
               <div class="htql-ops-mini-item"><div class="value text-primary" id="ops-customers">-</div><div class="label">Khách hàng</div></div>
             </div>`,
           })}
@@ -157,6 +167,24 @@ dashboardRoutes.get('/', async (c) => {
         var parts = Object.keys(m).filter(function(k){ return m[k]; }).map(function(k){ return fmtNum(m[k])+' '+k; });
         return parts.length ? parts.join(' · ') : '0';
       }
+      function byCcy(rows, key) {
+        var seen = {};
+        rows.forEach(function(r){ Object.keys(r[key] || {}).forEach(function(c){ seen[c] = true; }); });
+        return Object.keys(seen).sort().reverse();
+      }
+      function series(rows, keys) {
+        var out = [];
+        keys.forEach(function(k) {
+          byCcy(rows, k.key).forEach(function(ccy) {
+            out.push({ name: (k.name ? k.name + ' ' : '') + ccy, data: rows.map(function(d){ return (d[k.key] || {})[ccy] || 0; }) });
+          });
+        });
+        return out;
+      }
+      function seriesColors(list) {
+        var palette = { 'Thu PLN': '#13DEB9', 'Chi PLN': '#FA896B', 'Thu EUR': '#5D87FF', 'Chi EUR': '#FFAE1F', 'Thu USD': '#49BEFF', 'Chi USD': '#B45309' };
+        return list.map(function(s){ return palette[s.name] || '#94A3B8'; });
+      }
       function showEmpty(el, msg) {
         if (el) el.innerHTML = '<div class="htql-chart-empty py-12 text-center text-bodytext">'+msg+'</div>';
       }
@@ -199,7 +227,7 @@ dashboardRoutes.get('/', async (c) => {
 
         setText('ops-cargo', fmtNum(s.cargoBatches));
         setText('ops-warehouse', fmtNum(s.warehouseItems));
-        if (data.canViewLoiNhuan) setText('ops-payable-vt', fmtCcy(s.payableVT));
+        setText('ops-payable-vt', fmtCcy(s.payableVT));
         setText('ops-customers', fmtNum(s.customers));
 
         var activeTrips = data.activeTrips || [];
@@ -244,12 +272,9 @@ dashboardRoutes.get('/', async (c) => {
         if (!tcm.length) showEmpty(tcmEl, 'Chưa có phiếu thu/chi');
         else renderChart(tcmEl, Object.assign({}, chartOpts, {
           chart: { type: 'bar', height: chartH.main, toolbar: { show: false }, fontFamily: 'inherit', stacked: false },
-          series: [
-            { name: 'Thu', data: tcm.map(function(d){ return d.thu; }) },
-            { name: 'Chi', data: tcm.map(function(d){ return d.chi; }) }
-          ],
+          series: series(tcm, [{ name: 'Thu', key: 'thu' }, { name: 'Chi', key: 'chi' }]),
           xaxis: { categories: tcm.map(function(d){ return d.month; }) },
-          colors: ['#13DEB9', '#FA896B'],
+          colors: seriesColors(series(tcm, [{ name: 'Thu', key: 'thu' }, { name: 'Chi', key: 'chi' }])),
           plotOptions: { bar: { borderRadius: 4, columnWidth: '55%' } },
           yaxis: { labels: { formatter: function(v){ return fmtNum(v); } } }
         }));
@@ -260,9 +285,9 @@ dashboardRoutes.get('/', async (c) => {
         else if (!pm.length) showEmpty(pmEl, 'Chưa có dữ liệu lợi nhuận');
         else renderChart(pmEl, Object.assign({}, chartOpts, {
           chart: { type: 'bar', height: chartH.side, toolbar: { show: false }, fontFamily: 'inherit' },
-          series: [{ name: 'Lợi nhuận (PLN)', data: pm.map(function(d){ return d.profitPLN; }) }],
+          series: series(pm, [{ name: 'Lợi nhuận', key: 'profit' }]),
           xaxis: { categories: pm.map(function(d){ return d.month; }) },
-          colors: ['#5D87FF'],
+          colors: ['#5D87FF', '#FFAE1F', '#13DEB9'],
           plotOptions: { bar: { borderRadius: 4, columnWidth: '50%' } },
           yaxis: { labels: { formatter: function(v){ return fmtNum(v); } } }
         }));
@@ -272,12 +297,9 @@ dashboardRoutes.get('/', async (c) => {
         if (!rev.length) showEmpty(revEl, 'Chưa có phiếu trong 30 ngày');
         else renderChart(revEl, Object.assign({}, chartOpts, {
           chart: { type: 'area', height: chartH.main, toolbar: { show: false }, fontFamily: 'inherit' },
-          series: [
-            { name: 'Thu', data: rev.map(function(d){ return d.revenue; }) },
-            { name: 'Chi', data: rev.map(function(d){ return d.expenses; }) }
-          ],
+          series: series(rev, [{ name: 'Thu', key: 'revenue' }, { name: 'Chi', key: 'expenses' }]),
           xaxis: { categories: rev.map(function(d){ return d.date; }) },
-          colors: ['#13DEB9', '#FA896B'],
+          colors: seriesColors(series(rev, [{ name: 'Thu', key: 'revenue' }, { name: 'Chi', key: 'expenses' }])),
           stroke: { width: 2, curve: 'smooth' },
           fill: { type: 'gradient', opacity: 0.15 },
           yaxis: { labels: { formatter: function(v){ return fmtNum(v); } } }
@@ -288,9 +310,9 @@ dashboardRoutes.get('/', async (c) => {
         if (!routes.length) showEmpty(routeEl, 'Chưa có doanh thu theo tuyến tháng này');
         else renderChart(routeEl, Object.assign({}, chartOpts, {
           chart: { type: 'bar', height: chartH.side, toolbar: { show: false }, fontFamily: 'inherit' },
-          series: [{ name: 'Doanh thu VT', data: routes.map(function(d){ return d.revenue; }) }],
+          series: series(routes, [{ name: 'Doanh thu VT', key: 'revenue' }]),
           xaxis: { categories: routes.map(function(d){ return d.tuyen; }), labels: { rotate: -25 } },
-          colors: ['#5D87FF'],
+          colors: ['#5D87FF', '#FFAE1F', '#13DEB9'],
           plotOptions: { bar: { borderRadius: 4, horizontal: true } }
         }));
 
@@ -310,9 +332,9 @@ dashboardRoutes.get('/', async (c) => {
         if (!debtors.length) showEmpty(debtEl, 'Không có công nợ');
         else renderChart(debtEl, Object.assign({}, chartOpts, {
           chart: { type: 'bar', height: chartH.side, toolbar: { show: false }, fontFamily: 'inherit' },
-          series: [{ name: 'Còn nợ (PLN quy đổi)', data: debtors.map(function(d){ return d.totalPLN; }) }],
+          series: series(debtors, [{ name: 'Còn nợ', key: 'con_no' }]),
           xaxis: { categories: debtors.map(function(d){ return d.ten; }) },
-          colors: ['#FFAE1F'],
+          colors: ['#FFAE1F', '#5D87FF', '#13DEB9'],
           plotOptions: { bar: { borderRadius: 4, horizontal: true } }
         }));
 
@@ -341,68 +363,39 @@ dashboardRoutes.get('/api/dashboard/analytics', async (c) => {
     activeTripsCount,
     cargoBatches,
     warehouseItems,
-    receivables,
+    ledger,
+    carrier,
     fund,
-    payablesVT,
-    revenueTodayVT,
+    dauMuc,
     collectedToday,
-    thuMonth,
-    chiMonth,
-    thuByMonth,
-    chiByMonth,
+    thuRows,
+    chiRows,
     tripsByStatus,
-    revenueByRoute,
     activeTrips,
     recentThu,
     recentChi,
-    revByDay,
-    expByDay,
   ] = await Promise.all([
     db.prepare('SELECT COUNT(*) as c FROM khach_hang').first<{ c: number }>(),
     db.prepare("SELECT COUNT(*) as c FROM chuyen_xe WHERE trang_thai = 'dang_chay'").first<{ c: number }>(),
-    db.prepare('SELECT COUNT(*) as c FROM lo_hang').first<{ c: number }>(),
+    db.prepare("SELECT COUNT(*) as c FROM lo_hang WHERE loai_phieu <> 'tien'").first<{ c: number }>(),
     db.prepare('SELECT COALESCE(SUM(so_kien - da_tra_hang), 0) as c FROM lo_hang WHERE so_kien > da_tra_hang').first<{ c: number }>(),
-    computeReceivables(db),
+    loadLedger(db),
+    loadCarrierLedger(db),
     computeFundBalance(db),
-    computePayablesVT(db),
-    db.prepare(
-      `SELECT lh.tien_te, COALESCE(SUM(lh.thanh_tien - lh.giam_gia), 0) as total
-       FROM lo_hang lh
-       JOIN chuyen_xe cx ON lh.chuyen_xe_id = cx.id
-       WHERE date(cx.ngay_di) = date('now')
-       GROUP BY lh.tien_te`,
-    ).all<{ tien_te: string; total: number }>(),
+    loadDauMuc(db),
     db.prepare(
       `SELECT tien_te, COALESCE(SUM(so_tien), 0) as total FROM phieu_thu
        WHERE date(ngay) = date('now') GROUP BY tien_te`,
     ).all<{ tien_te: string; total: number }>(),
     db.prepare(
-      `SELECT tien_te, COALESCE(SUM(so_tien), 0) as total FROM phieu_thu
-       WHERE strftime('%Y-%m', ngay) = strftime('%Y-%m', 'now') GROUP BY tien_te`,
-    ).all<{ tien_te: string; total: number }>(),
+      `SELECT ngay, dau_muc, tien_te, so_tien FROM phieu_thu WHERE ngay >= date('now', 'start of month', '-5 months')`,
+    ).all<CashRow>(),
     db.prepare(
-      `SELECT tien_te, COALESCE(SUM(so_tien), 0) as total FROM phieu_chi
-       WHERE strftime('%Y-%m', ngay) = strftime('%Y-%m', 'now') GROUP BY tien_te`,
-    ).all<{ tien_te: string; total: number }>(),
-    db.prepare(
-      `SELECT strftime('%Y-%m', ngay) as month, COALESCE(SUM(so_tien), 0) as total
-       FROM phieu_thu WHERE ngay >= date('now', '-6 months') GROUP BY month ORDER BY month`,
-    ).all<{ month: string; total: number }>(),
-    db.prepare(
-      `SELECT strftime('%Y-%m', ngay) as month, COALESCE(SUM(so_tien), 0) as total
-       FROM phieu_chi WHERE ngay >= date('now', '-6 months') GROUP BY month ORDER BY month`,
-    ).all<{ month: string; total: number }>(),
+      `SELECT ngay, dau_muc, tien_te, so_tien FROM phieu_chi WHERE ngay >= date('now', 'start of month', '-5 months')`,
+    ).all<CashRow>(),
     db.prepare(
       `SELECT trang_thai, COUNT(*) as count FROM chuyen_xe GROUP BY trang_thai`,
     ).all<{ trang_thai: string; count: number }>(),
-    db.prepare(
-      `SELECT t.ten as tuyen, COALESCE(SUM(lh.thanh_tien - lh.giam_gia), 0) as revenue
-       FROM lo_hang lh
-       JOIN chuyen_xe cx ON lh.chuyen_xe_id = cx.id
-       JOIN tuyen t ON cx.tuyen_id = t.id
-       WHERE strftime('%Y-%m', cx.ngay_di) = strftime('%Y-%m', 'now')
-       GROUP BY t.id ORDER BY revenue DESC LIMIT 8`,
-    ).all<{ tuyen: string; revenue: number }>(),
     db.prepare(
       `SELECT cx.id, cx.ngay_di, t.ten as tuyen_ten, x.so_xe, nv.ten as tai_xe_ten,
               COALESCE(SUM(lh.so_kien), 0) as total_kien
@@ -423,80 +416,80 @@ dashboardRoutes.get('/api/dashboard/analytics', async (c) => {
       `SELECT id, ngay, dau_muc, so_tien, tien_te FROM phieu_chi
        ORDER BY ngay DESC, gio DESC LIMIT 8`,
     ).all<Record<string, unknown>>(),
-    db.prepare(
-      `SELECT strftime('%Y-%m-%d', ngay) as date, SUM(so_tien) as total FROM phieu_thu
-       WHERE ngay >= date('now', '-30 days') GROUP BY date`,
-    ).all<{ date: string; total: number }>(),
-    db.prepare(
-      `SELECT strftime('%Y-%m-%d', ngay) as date, SUM(so_tien) as total FROM phieu_chi
-       WHERE ngay >= date('now', '-30 days') GROUP BY date`,
-    ).all<{ date: string; total: number }>(),
   ]);
 
-  const toMap = (rows: { tien_te: string; total: number }[]): Record<string, number> => {
-    const m: Record<string, number> = {};
-    for (const r of rows) m[r.tien_te || 'PLN'] = r.total;
+  const today = todayStr();
+  const thisMonth = today.slice(0, 7);
+  const monthAgo = addDays(today, -30);
+  const excluded = new Set(dauMuc.filter((d) => d.ngoaiLN).map((d) => d.ten));
+
+  const bucket = (target: Map<string, CcyMap>, key: string, tte: string, amount: number) => {
+    const m = target.get(key) || {};
+    addCcy(m, tte || 'PLN', amount);
+    target.set(key, m);
+  };
+  const thuMonth = new Map<string, CcyMap>();
+  const chiMonth = new Map<string, CcyMap>();
+  const profit = new Map<string, CcyMap>();
+  const thuDay = new Map<string, CcyMap>();
+  const chiDay = new Map<string, CcyMap>();
+  const collect = (rows: CashRow[], months: Map<string, CcyMap>, days: Map<string, CcyMap>, sign: number) => {
+    for (const r of rows) {
+      const month = r.ngay.slice(0, 7);
+      bucket(months, month, r.tien_te, r.so_tien);
+      if (r.ngay >= monthAgo) bucket(days, r.ngay.slice(0, 10), r.tien_te, r.so_tien);
+      if (!excluded.has(r.dau_muc)) bucket(profit, month, r.tien_te, sign * r.so_tien);
+    }
+  };
+  collect(thuRows.results, thuMonth, thuDay, 1);
+  collect(chiRows.results, chiMonth, chiDay, -1);
+
+  const months = [...new Set([...thuMonth.keys(), ...chiMonth.keys()])].sort();
+  const thuChiByMonth = months.map((month) => ({ month, thu: thuMonth.get(month) || {}, chi: chiMonth.get(month) || {} }));
+  const profitByMonth = months.map((month) => ({ month, profit: profit.get(month) || {} }));
+  const revenueVsExpenses = [...new Set([...thuDay.keys(), ...chiDay.keys()])]
+    .sort()
+    .map((date) => ({ date, revenue: thuDay.get(date) || {}, expenses: chiDay.get(date) || {} }));
+
+  const revenueToday: CcyMap = {};
+  const routes = new Map<string, CcyMap>();
+  for (const l of ledger.lots) {
+    if (l.ngay === today) addCcy(revenueToday, l.tteVT, l.vt);
+    if (l.ngay.startsWith(thisMonth) && l.tuyenId) bucket(routes, l.tuyenTen, l.tteVT, l.vt);
+  }
+  const revenueByRoute = [...routes]
+    .map(([tuyen, revenue]) => ({ tuyen, revenue }))
+    .sort((a, b) => (b.revenue.PLN || 0) - (a.revenue.PLN || 0) || (b.revenue.EUR || 0) - (a.revenue.EUR || 0))
+    .slice(0, 8);
+
+  const toMap = (rows: { tien_te: string; total: number }[]): CcyMap => {
+    const m: CcyMap = {};
+    for (const r of rows) addCcy(m, r.tien_te || 'PLN', r.total);
     return m;
   };
 
-  const revenueTodayVTMap = toMap(revenueTodayVT.results);
-  const collectedTodayMap = toMap(collectedToday.results);
-  const thuMonthMap = toMap(thuMonth.results);
-  const chiMonthMap = toMap(chiMonth.results);
+  const fundBalance: CcyMap = {};
+  for (const [tte, b] of Object.entries(fund.byCcy)) fundBalance[tte] = b.balance;
 
-  const profitMonth: Record<string, number> = {};
-  const allCcy = new Set([...Object.keys(thuMonthMap), ...Object.keys(chiMonthMap)]);
-  for (const tte of allCcy) {
-    profitMonth[tte] = (thuMonthMap[tte] || 0) - (chiMonthMap[tte] || 0);
+  const names = new Map(ledger.lots.map((l) => [l.khId, l.khTen]));
+  const receivable: CcyMap = {};
+  const debtors: { id: string; ten: string; con_no: CcyMap; qua_han: number }[] = [];
+  for (const [id, sum] of summarizeByCustomer(ledger)) {
+    const owed = Object.entries(sum.net).filter(([, v]) => v > 0.005);
+    if (!owed.length) continue;
+    for (const [tte, v] of owed) addCcy(receivable, tte, v);
+    debtors.push({ id, ten: names.get(id) || id, con_no: Object.fromEntries(owed), qua_han: sum.maxOverdue });
   }
+  debtors.sort((a, b) => (b.con_no.PLN || 0) - (a.con_no.PLN || 0) || (b.con_no.EUR || 0) - (a.con_no.EUR || 0));
+  const overdue = debtors.filter((d) => d.qua_han > 0);
 
-  const fundBalance: Record<string, number> = {};
-  for (const [tte, b] of Object.entries(fund.byCcy)) {
-    fundBalance[tte] = b.balance;
-  }
-
-  const thuMonthMap6 = new Map(thuByMonth.results.map((r) => [r.month, r.total]));
-  const chiMonthMap6 = new Map(chiByMonth.results.map((r) => [r.month, r.total]));
-  const allMonths = new Set([...thuMonthMap6.keys(), ...chiMonthMap6.keys()]);
-  const sortedMonths = Array.from(allMonths).sort();
-  const thuChiByMonth = sortedMonths.map((month) => ({
-    month,
-    thu: thuMonthMap6.get(month) || 0,
-    chi: chiMonthMap6.get(month) || 0,
-  }));
-
-  const profitByMonth = sortedMonths.map((month) => {
-    const thu = thuMonthMap6.get(month) || 0;
-    const chi = chiMonthMap6.get(month) || 0;
-    return { month, profitPLN: thu - chi };
-  });
-
-  const revMap: Record<string, number> = {};
-  const expMap: Record<string, number> = {};
-  for (const r of revByDay.results) revMap[r.date] = r.total;
-  for (const e of expByDay.results) expMap[e.date] = e.total;
-  const allDates = new Set([...Object.keys(revMap), ...Object.keys(expMap)]);
-  const revenueVsExpenses = Array.from(allDates).sort().map((date) => ({
-    date,
-    revenue: revMap[date] || 0,
-    expenses: expMap[date] || 0,
-  }));
+  const payableVT: CcyMap = {};
+  for (const p of carrier.items) addCcy(payableVT, p.tte, payableRemaining(p));
 
   const tripStatus = tripsByStatus.results.map((r) => ({
     status: r.trang_thai,
     label: TT_LABEL[r.trang_thai] || r.trang_thai,
     count: r.count,
-  }));
-
-  const overdueCustomers = receivables.topDebtors
-    .filter((k) => k.qua_han > 0)
-    .slice(0, 8);
-
-  const topDebtors = receivables.topDebtors.slice(0, 8).map((k) => ({
-    id: k.id,
-    ten: k.ten,
-    con_no: k.con_no,
-    totalPLN: k.con_no.PLN || Object.values(k.con_no).reduce((s, v) => s + v, 0),
   }));
 
   return c.json({
@@ -506,23 +499,23 @@ dashboardRoutes.get('/api/dashboard/analytics', async (c) => {
       activeTrips: activeTripsCount?.c ?? 0,
       cargoBatches: cargoBatches?.c ?? 0,
       warehouseItems: warehouseItems?.c ?? 0,
-      revenueTodayVT: revenueTodayVTMap,
-      collectedToday: collectedTodayMap,
-      profitMonth: perms.canViewLoiNhuan ? profitMonth : {},
+      revenueTodayVT: revenueToday,
+      collectedToday: toMap(collectedToday.results),
+      profitMonth: perms.canViewLoiNhuan ? profit.get(thisMonth) || {} : {},
       fundBalance: perms.canViewLoiNhuan ? fundBalance : {},
-      receivable: receivables.totalByCcy,
-      overdueCustomers: receivables.overdueCount,
-      payableVT: perms.canViewLoiNhuan ? payablesVT : {},
+      receivable,
+      overdueCustomers: overdue.length,
+      payableVT: perms.canViewCost ? payableVT : {},
     },
     thuChiByMonth,
     profitByMonth: perms.canViewLoiNhuan ? profitByMonth : [],
     revenueVsExpenses,
-    revenueByRoute: revenueByRoute.results,
+    revenueByRoute,
     tripStatus,
     activeTrips: activeTrips.results,
-    overdueCustomers,
+    overdueCustomers: overdue.slice(0, 8),
     recentThu: recentThu.results,
     recentChi: recentChi.results,
-    topDebtors,
+    topDebtors: debtors.slice(0, 8),
   });
 });

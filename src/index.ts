@@ -14,6 +14,11 @@ import { chamCongRoutes } from './routes/cham-cong';
 import { thuChiRoutes } from './routes/thu-chi';
 import { congCuRoutes } from './routes/cong-cu';
 import { managerRoutes } from './routes/manager';
+import { prefsRoutes, injectPrefs } from './routes/prefs';
+import { dauMucRoutes } from './routes/dau-muc';
+import { lichSuRoutes } from './routes/lich-su';
+import { baoCaoRoutes } from './routes/bao-cao';
+import { nhapAiRoutes } from './routes/nhap-ai';
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -24,6 +29,7 @@ app.route('/', authRoutes);
 const protectedApp = new Hono<{ Bindings: Env; Variables: AppVariables }>();
 protectedApp.use('*', authMiddleware);
 protectedApp.use('*', rbacMiddleware);
+protectedApp.use('*', injectPrefs);
 
 protectedApp.route('/', changePasswordRoutes);
 protectedApp.route('/', dashboardRoutes);
@@ -37,6 +43,11 @@ protectedApp.route('/cham-cong', chamCongRoutes);
 protectedApp.route('/thu-chi', thuChiRoutes);
 protectedApp.route('/cong-cu', congCuRoutes);
 protectedApp.route('/manager', managerRoutes);
+protectedApp.route('/api/prefs', prefsRoutes);
+protectedApp.route('/dau-muc', dauMucRoutes);
+protectedApp.route('/lich-su', lichSuRoutes);
+protectedApp.route('/bao-cao', baoCaoRoutes);
+protectedApp.route('/nhap-ai', nhapAiRoutes);
 
 app.route('/', protectedApp);
 

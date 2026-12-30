@@ -1,4 +1,9 @@
 import { Hono } from 'hono';
+import { DAU_MUC_PHI_KHO } from '../utils/dau-muc';
+import { loadLedger } from '../utils/ledger';
+import { todayStr } from '../utils/dates';
+import { STORAGE_FEE_PLN, billedThrough, unbilledDays } from '../utils/storage-fee';
+import { audit } from './lo-hang-form';
 import type { Env, AppVariables } from '../types';
 import { layout } from '../utils/layout';
 import {
@@ -56,7 +61,8 @@ khoRoutes.get('/', async (c) => {
   type KhoRow = Record<string, unknown>;
   const lots = results as KhoRow[];
   const today = new Date();
-  const todayStr = today.toISOString().slice(0, 10);
+  const ledger = await loadLedger(c.env.DB);
+  const billed = billedThrough(ledger);
 
   let totalKien = 0;
   let tongTienKho = 0;
@@ -78,7 +84,8 @@ khoRoutes.get('/', async (c) => {
       soNgayKho = Math.floor((today.getTime() - new Date(ngayVe).getTime()) / 86400000);
       if (soNgayKho < 0) soNgayKho = 0;
     }
-    const tienKho = soNgayKho > 0 ? conLuu * dgKho * soNgayKho : 0;
+    const lot = ledger.lotById.get(String(lh.id));
+    const tienKho = lot ? conLuu * dgKho * unbilledDays(lot, billed) : 0;
     tongTienKho += tienKho;
 
     rowData.push({
@@ -138,7 +145,7 @@ khoRoutes.get('/', async (c) => {
 
   const content = `
     ${pageHeader('Kho - Hàng còn lưu', {
-      subtitle: `Tổng <strong class="text-primary text-lg">${totalKien}</strong> kiện · ${lots.length} phiếu · Tiền lưu kho dự kiến: <strong class="text-warning">${fmtNum(tongTienKho)} PLN</strong>`,
+      subtitle: `Tổng <strong class="text-primary text-lg">${totalKien}</strong> kiện · ${lots.length} phiếu · Phí lưu kho chưa tính: <strong class="text-warning">${fmtNum(tongTienKho)} PLN</strong>`,
     })}
 
     <!-- Sort + unit price toolbar -->
@@ -169,7 +176,7 @@ khoRoutes.get('/', async (c) => {
               <iconify-icon icon="solar:export-linear"></iconify-icon> Đã xuất kho (trả hết)
             </button>
             <button type="button" class="btn bg-warning hover:bg-warningemphasis text-white text-sm flex items-center gap-1.5 cursor-pointer" onclick="bulkTinhPhi()">
-              <iconify-icon icon="solar:wallet-money-linear"></iconify-icon> Tính phí lưu kho (tạo phiếu thu)
+              <iconify-icon icon="solar:wallet-money-linear"></iconify-icon> Tính phí lưu kho (ghi nợ khách)
             </button>
           ` : ''}
           <button type="button" class="btn-outline border-bordergray text-bodytext dark:text-darklink text-sm ml-auto cursor-pointer" onclick="clearSelection()">✕ Bỏ chọn</button>
@@ -185,8 +192,8 @@ khoRoutes.get('/', async (c) => {
         body: `<form id="khoForm" class="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <input type="hidden" name="id" id="khoId">
         ${formGroup('Tổng kiện', input({ type: 'text', id: 'khoTongKien', disabled: true }))}
-        ${formGroup('Đã trả (trước)', input({ type: 'text', id: 'khoDaTraCu', disabled: true }))}
-        ${formGroup('Đã trả (mới)', input({ type: 'number', name: 'da_tra_hang', id: 'khoDaTraMoi', required: true }))}
+        ${formGroup('Đã trả hàng (trước)', input({ type: 'text', id: 'khoDaTraCu', disabled: true }))}
+        ${formGroup('Đã trả hàng (mới)', input({ type: 'number', name: 'da_tra_hang', id: 'khoDaTraMoi', required: true }))}
         <div class="sm:col-span-3">${formGroup('Lý do thiếu (nếu có)', input({ type: 'text', name: 'ly_do_thieu', id: 'khoLyDo' }))}</div>
         <div class="sm:col-span-3 flex gap-2">
           ${btnPrimary('Lưu', { type: 'submit' })}
@@ -197,7 +204,7 @@ khoRoutes.get('/', async (c) => {
     </div>
 
     ${dataTable(
-      ['<input type="checkbox" id="selectAllKho" class="rounded" />', 'Phiếu', 'Khách', 'Hãng', 'Tuyến', 'Chuyến', 'Ngày đi', 'Ngày về', 'Ngày kho', 'Còn lưu', 'Đơn giá', 'Tiền kho', 'Ghi chú', '⚙'],
+      ['<input type="checkbox" id="selectAllKho" class="rounded" />', 'Phiếu', 'Khách', 'Hãng', 'Tuyến', 'Chuyến', 'Ngày đi', 'Ngày về', 'Ngày kho', 'Còn lưu', 'Đơn giá', 'Phí chưa tính', 'Ghi chú', '⚙'],
       rows || tableEmpty(14, 'Không có hàng trong kho'),
     )}
 
@@ -242,7 +249,7 @@ khoRoutes.get('/', async (c) => {
 
     async function bulkXuatKho() {
       if (selectedKho.size === 0) return;
-      if (!confirm('Đánh dấu ' + selectedKho.size + ' phiếu = đã trả hết hàng?')) return;
+      if (!confirm('Đánh dấu ' + selectedKho.size + ' phiếu = đã trả hàng đủ?')) return;
       const ids = Array.from(selectedKho);
       const res = await fetch('/kho/api/kho/bulk-xuat', {
         method: 'POST',
@@ -262,8 +269,8 @@ khoRoutes.get('/', async (c) => {
       });
       if (res.ok) {
         const data = await res.json();
-        if (data.created === 0) { alert('Không có phiếu nào có phí lưu kho > 0'); return; }
-        alert('Đã tạo ' + data.created + ' phiếu thu phí lưu kho');
+        if (data.created === 0) { alert('Không có phiếu nào còn phí lưu kho chưa tính'); return; }
+        alert('Đã ghi nợ ' + data.created + ' khoản phí lưu kho');
         location.reload();
       } else { const e = await res.json(); alert(e.error || 'Lỗi'); }
     }
@@ -329,7 +336,13 @@ khoRoutes.get('/api/kho', async (c) => {
      LEFT JOIN tuyen t ON cx.tuyen_id = t.id
      WHERE lh.so_kien > lh.da_tra_hang
      ORDER BY lh.created_at DESC`,
-  ).all();
+  ).all<Record<string, unknown>>();
+  if (!c.get('perms').canViewCost) {
+    for (const row of results) {
+      delete row.gia_goc;
+      delete row.tien_te_goc;
+    }
+  }
   return c.json(results);
 });
 
@@ -362,58 +375,45 @@ khoRoutes.post('/api/kho/bulk-xuat', async (c) => {
 });
 
 /* ══════════════════════════════════════════════════════════════
-   POST /api/kho/bulk-tinh-phi - Bulk create phiếu thu for storage fees
+   POST /api/kho/bulk-tinh-phi - Charge unbilled storage days as unpaid slips
    ══════════════════════════════════════════════════════════════ */
 khoRoutes.post('/api/kho/bulk-tinh-phi', async (c) => {
-  const body = await c.req.json();
-  const ids: string[] = body.ids || [];
-  const donGia = Number(body.don_gia) || 5;
+  if (!c.get('perms').canEdit) return c.json({ error: 'Không có quyền tính phí' }, 403);
+  const body = await c.req.json<{ ids?: string[]; don_gia?: number }>();
+  const ids = [...new Set(body.ids || [])];
+  const donGia = Number(body.don_gia) > 0 ? Number(body.don_gia) : STORAGE_FEE_PLN;
   if (ids.length === 0) return c.json({ error: 'No IDs' }, 400);
 
-  const placeholders = ids.map(() => '?').join(',');
-  const { results } = await c.env.DB.prepare(
-    `SELECT lh.id, lh.khach_hang_id, lh.so_kien, lh.da_tra_hang, cx.ngay_den AS ngay_ve
-     FROM lo_hang lh
-     LEFT JOIN chuyen_xe cx ON lh.chuyen_xe_id = cx.id
-     WHERE lh.id IN (${placeholders})`,
-  ).bind(...ids).all();
+  const db = c.env.DB;
+  const user = c.get('user');
+  const ledger = await loadLedger(db);
+  const billed = billedThrough(ledger);
+  const today = todayStr();
+  const stmts: D1PreparedStatement[] = [];
 
-  type LotRow = Record<string, unknown>;
-  const today = new Date();
-  const todayStr = today.toISOString().slice(0, 10);
-  const byKh: Record<string, { tong: number; lots: string[] }> = {};
-
-  for (const lh of results as LotRow[]) {
-    const ngayVe = String(lh.ngay_ve || '');
-    if (!ngayVe) continue;
-    const soNgay = Math.floor((today.getTime() - new Date(ngayVe).getTime()) / 86400000);
-    if (soNgay <= 0) continue;
-    const conLuu = (Number(lh.so_kien) || 0) - (Number(lh.da_tra_hang) || 0);
-    const phi = conLuu * donGia * soNgay;
-    if (phi <= 0) continue;
-    const khId = String(lh.khach_hang_id);
-    if (!byKh[khId]) byKh[khId] = { tong: 0, lots: [] };
-    byKh[khId].tong += phi;
-    byKh[khId].lots.push(String(lh.id));
+  for (const id of ids) {
+    const lot = ledger.lotById.get(id);
+    if (!lot || lot.loaiPhieu !== 'hang' || !lot.khId) continue;
+    const left = lot.soKien - lot.daTra;
+    const days = unbilledDays(lot, billed, today);
+    const fee = Math.round(left * donGia * days * 100) / 100;
+    if (fee <= 0) continue;
+    // One id per goods slip and day, so a repeated request cannot charge twice.
+    stmts.push(
+      db.prepare(
+        `INSERT OR IGNORE INTO lo_hang (id, loai_phieu, chuyen_xe_id, khach_hang_id, hang_id, so_kien, da_tra_hang, ly_do_thieu,
+           don_gia, tien_te, thanh_tien, so_tien_hang, giam_gia, nguoi_tao, ngay, dau_muc, phi_kho_lo_id, phi_kho_den)
+         VALUES (?, 'tien', '', ?, '', 0, 0, ?, 0, 'PLN', ?, 0, 0, ?, ?, ?, ?, ?)`,
+      ).bind(
+        `PK${today.replaceAll('-', '').slice(2)}-${lot.id}`, lot.khId,
+        `Lưu kho ${lot.id}: ${left} kiện × ${donGia} PLN × ${days} ngày`,
+        fee, user.display_name, today, DAU_MUC_PHI_KHO, lot.id, today,
+      ),
+    );
   }
 
-  const entries = Object.entries(byKh);
-  if (entries.length === 0) return c.json({ success: true, created: 0 });
-
-  const user = c.get('user');
-  const stmts = entries.map(([khId, d]) => {
-    const ptId = `PT-${Date.now().toString(36)}-${Math.random().toString(36).substring(2, 6)}`;
-    return c.env.DB.prepare(
-      `INSERT INTO phieu_thu (id, ngay, khach_hang_id, dau_muc, kieu_qt, loai_tien, lo_ids, so_tien, tien_te, hinh_thuc, ghi_chu, nguoi_nhap, gio)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    ).bind(
-      ptId, todayStr, khId, 'Vận tải Balan', 'trahet', 'vantai',
-      JSON.stringify(d.lots), d.tong, 'PLN', 'CK',
-      `Phí lưu kho ${d.lots.length} phiếu × ${donGia} PLN/kiện/ngày`,
-      user.display_name,
-      String(today.getHours()).padStart(2, '0') + ':' + String(today.getMinutes()).padStart(2, '0'),
-    );
-  });
-  await c.env.DB.batch(stmts);
-  return c.json({ success: true, created: entries.length });
+  if (stmts.length === 0) return c.json({ success: true, created: 0 });
+  const created = (await db.batch(stmts)).reduce((n, r) => n + r.meta.changes, 0);
+  if (created) await audit(db, user, 'Tính phí lưu kho', `${created} phiếu`, `${donGia} PLN/kiện/ngày`);
+  return c.json({ success: true, created });
 });

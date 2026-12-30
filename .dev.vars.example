@@ -1,0 +1,9 @@
+# Copy to .dev.vars for local development. .dev.vars is not committed.
+
+# Required for login. Any long random text works locally.
+SESSION_SECRET=change-me-to-any-long-random-text
+
+# Optional: reading slips from photos (an OpenAI-compatible chat completions endpoint).
+# AI_API_URL=
+# AI_API_KEY=
+# AI_MODEL=gpt-4o-mini

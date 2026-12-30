@@ -1,8 +1,9 @@
 import { Hono } from 'hono';
-import type { Env } from '../types';
+import type { Env, AppVariables } from '../types';
 import { layout } from '../utils/layout';
+import { loadLedger, summarizeByCustomer } from '../utils/ledger';
 
-export const congCuRoutes = new Hono<{ Bindings: Env }>();
+export const congCuRoutes = new Hono<{ Bindings: Env; Variables: AppVariables }>();
 
 function esc(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -206,35 +207,21 @@ congCuRoutes.get('/api/export/chuyen', async (c) => {
      LEFT JOIN nhan_vien tx ON cx.tai_xe_id=tx.id
      ORDER BY cx.ngay_di DESC`
   ).all<Record<string, unknown>>();
-  const rows: string[][] = [['Mã chuyến', 'Tuyến', 'Số xe', 'Biển số', 'Tài xế', 'Ngày đi', 'Ngày về', 'Giá chuyến', 'Tiền tệ', 'Trạng thái', 'Đã TT']];
+  const { canViewCost } = c.get('perms');
+  const rows: string[][] = [['Mã chuyến', 'Tuyến', 'Số xe', 'Biển số', 'Tài xế', 'Ngày đi', 'Ngày về', ...(canViewCost ? ['Giá chuyến', 'Tiền tệ'] : []), 'Trạng thái', 'Đã TT']];
   for (const r of results) {
-    rows.push([r.id, r.tuyen, r.so_xe, r.bien_so, r.tai_xe, r.ngay_di, r.ngay_den, r.gia_chuyen, r.tien_te, r.trang_thai, r.da_thanh_toan ? 'Rồi' : 'Chưa'].map((x) => String(x ?? '')));
+    rows.push([r.id, r.tuyen, r.so_xe, r.bien_so, r.tai_xe, r.ngay_di, r.ngay_den, ...(canViewCost ? [r.gia_chuyen, r.tien_te] : []), r.trang_thai, r.da_thanh_toan ? 'Rồi' : 'Chưa'].map((x) => String(x ?? '')));
   }
   return csvResponse('chuyen_xe.csv', rows);
 });
 
 congCuRoutes.get('/api/export/cong-no', async (c) => {
   const { results: khList } = await c.env.DB.prepare('SELECT id, ma_kh, ten, sdt, han_tt FROM khach_hang ORDER BY ten').all<Record<string, unknown>>();
-  // Compute per-customer debt from lot + receipt data (concatenate all currency amounts into one string)
-  const { results: lots } = await c.env.DB.prepare(
-    `SELECT lh.khach_hang_id, lh.thanh_tien, lh.giam_gia, lh.tien_te, lh.so_tien_hang, lh.tien_te_th
-     FROM lo_hang lh`
-  ).all<Record<string, unknown>>();
-  const { results: thu } = await c.env.DB.prepare('SELECT khach_hang_id, so_tien, tien_te FROM phieu_thu').all<Record<string, unknown>>();
-  const noByKh = new Map<string, Record<string, number>>();
-  const add = (kh: string, tte: string, v: number) => {
-    if (!v) return;
-    if (!noByKh.has(kh)) noByKh.set(kh, {});
-    const m = noByKh.get(kh)!; m[tte] = (m[tte] || 0) + v;
-  };
-  for (const l of lots) {
-    add(String(l.khach_hang_id), String(l.tien_te || 'PLN'), Number(l.thanh_tien) - Number(l.giam_gia || 0));
-    if (Number(l.so_tien_hang || 0) > 0) add(String(l.khach_hang_id), String(l.tien_te_th || l.tien_te || 'PLN'), Number(l.so_tien_hang));
-  }
-  for (const t of thu) add(String(t.khach_hang_id), String(t.tien_te || 'PLN'), -Number(t.so_tien || 0));
+  // The ledger behind the partner pages, so the export always matches them.
+  const debts = summarizeByCustomer(await loadLedger(c.env.DB));
   const rows: string[][] = [['Mã KH', 'Tên', 'SĐT', 'Hạn TT (ngày)', 'Còn nợ']];
   for (const kh of khList) {
-    const m = noByKh.get(String(kh.id)) || {};
+    const m = debts.get(String(kh.id))?.net || {};
     const noStr = Object.entries(m).filter(([, v]) => Math.abs(v) > 0.5).map(([t, v]) => `${Math.round(v).toLocaleString('vi-VN')} ${t}`).join(' · ') || '0';
     rows.push([String(kh.ma_kh ?? ''), String(kh.ten ?? ''), String(kh.sdt ?? ''), String(kh.han_tt ?? 30), noStr]);
   }

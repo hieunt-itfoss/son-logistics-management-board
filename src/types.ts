@@ -57,6 +57,10 @@ export interface Env {
   DB: D1Database;
   SESSION_SECRET: string;
   APP_NAME: string;
+  /** Optional OpenAI-compatible chat completions endpoint used to read photos. */
+  AI_API_URL?: string;
+  AI_API_KEY?: string;
+  AI_MODEL?: string;
 }
 
 export interface User {
@@ -159,6 +163,7 @@ export interface ChuyenXe {
   ngay_thanh_toan: string;
   so_sent_va_gt: string;
   ghi_chu: string;
+  cty_vt_id?: string;
 }
 
 export interface LoHang {

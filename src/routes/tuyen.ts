@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import type { Env, Tuyen, DauMucGroup, DauMucNhom } from '../types';
+import type { Env, AppVariables, Tuyen, DauMucGroup, DauMucNhom } from '../types';
 import { DM_GROUP_LABEL, DM_GROUP_TIENTO, dmGroupLabel } from '../types';
 import { layout } from '../utils/layout';
 import {
@@ -19,7 +19,7 @@ import {
   modalFooterInner,
 } from '../utils/ui';
 
-export const tuyenRoutes = new Hono<{ Bindings: Env }>();
+export const tuyenRoutes = new Hono<{ Bindings: Env; Variables: AppVariables }>();
 
 const MAU_COLORS: Record<string, { bg: string; text: string; badge: string; dot: string }> = {
   blue: { bg: '#dbeafe', text: '#1e40af', badge: 'bg-blue-100 text-blue-800', dot: 'bg-blue-500' },
@@ -173,6 +173,10 @@ tuyenRoutes.post('/api/dau-muc-group', async (c) => {
   await c.env.DB.prepare(
     'INSERT INTO dau_muc_nhom (id, ten, tien_to, mau) VALUES (?, ?, ?, ?)'
   ).bind(id, ten, tienTo, mau).run();
+  await c.env.DB.prepare(
+    `INSERT INTO dau_muc (id, ten, nhom_id) VALUES (?, ?, ?)
+     ON CONFLICT(ten) DO UPDATE SET nhom_id = excluded.nhom_id`
+  ).bind(`DM-${id}`, ten, id).run();
 
   return c.json({ id, ten, tien_to: tienTo, mau }, 201);
 });
@@ -497,6 +501,7 @@ tuyenRoutes.get('/:id', async (c) => {
   ).bind(id).all<{ cnt: number }>();
   const totalLoCount = (totalLo[0] as { cnt: number } | undefined)?.cnt || 0;
 
+  const { canViewCost } = c.get('perms');
   const chuyenRows = (chuyens as ChuyenRow[]).map((ch) => {
     const loC = loCountMap.get(ch.id) || 0;
     const ttLabel = ch.da_thanh_toan ? '<span class="inline-block px-2 py-0.5 rounded text-xs font-medium bg-green-100 text-green-700">✓</span>' : '<span class="inline-block px-2 py-0.5 rounded text-xs font-medium bg-amber-100 text-amber-700">Chưa</span>';
@@ -507,7 +512,7 @@ tuyenRoutes.get('/:id', async (c) => {
         <td class="px-4 py-3 text-sm text-gray-500">${fmtDate(ch.ngay_di)}</td>
         <td class="px-4 py-3 text-sm text-gray-500">${fmtDate(ch.ngay_den)}</td>
         <td class="px-4 py-3 text-sm text-right tabular-nums">${loC}</td>
-        <td class="px-4 py-3 text-sm text-right tabular-nums">${fmtNum(ch.gia_chuyen)} ${ch.tien_te || 'PLN'}</td>
+        ${canViewCost ? `<td class="px-4 py-3 text-sm text-right tabular-nums">${fmtNum(ch.gia_chuyen)} ${ch.tien_te || 'PLN'}</td>` : ''}
         <td class="px-4 py-3 text-sm">${ttLabel}</td>
       </tr>`;
   }).join('');
@@ -558,12 +563,12 @@ tuyenRoutes.get('/:id', async (c) => {
             <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Ngày đi</th>
             <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Ngày về</th>
             <th class="px-4 py-3 text-right text-xs font-medium text-gray-500 uppercase">Phiếu</th>
-            <th class="px-4 py-3 text-right text-xs font-medium text-gray-500 uppercase">Giá</th>
+            ${canViewCost ? '<th class="px-4 py-3 text-right text-xs font-medium text-gray-500 uppercase">Giá</th>' : ''}
             <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">TT</th>
           </tr>
         </thead>
         <tbody class="divide-y divide-gray-100">
-          ${chuyenRows || '<tr><td colspan="7" class="px-4 py-12 text-center text-gray-400">Chưa có chuyến nào trên tuyến này</td></tr>'}
+          ${chuyenRows || `<tr><td colspan="${canViewCost ? 7 : 6}" class="px-4 py-12 text-center text-gray-400">Chưa có chuyến nào trên tuyến này</td></tr>`}
         </tbody>
       </table>
     </div>

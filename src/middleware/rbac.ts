@@ -13,6 +13,10 @@ const PATH_RESOURCE_RULES: [prefix: string, resource: string][] = [
   ["/thu-chi", "thu-chi"],
   ["/cong-cu", "cong-cu"],
   ["/tuyen", "tuyen"],
+  ["/lich-su", "doi-tac"],
+  ["/bao-cao", "bao-cao"],
+  ["/dau-muc", "dau-muc"],
+  ["/nhap-ai", "nhap-ai"],
   ["/kho", "kho"],
 ];
 
@@ -28,6 +32,9 @@ const RESOURCE_HOME: Record<string, string> = {
   "thu-chi": "/thu-chi",
   "cong-cu": "/cong-cu",
   manager: "/manager",
+  "bao-cao": "/bao-cao",
+  "dau-muc": "/dau-muc",
+  "nhap-ai": "/nhap-ai",
 };
 
 export function resolveResourceFromPath(path: string): string | null {
