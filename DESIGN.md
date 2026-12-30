@@ -211,6 +211,28 @@ select({ name: 'dau_muc_group', options: [...] });
 
 Inputs use `form-control` class (TailwindAdmin). Labels: `text-sm font-medium text-dark dark:text-white mb-2`.
 
+### Form controls (no browser-default UI)
+
+`htql-controls.js` + `htql-controls.css` are loaded by `layout.ts`. Write ordinary markup and the shared control is applied, including to markup added later by scripts. The native element stays in the DOM and holds the value, so keep reading `name` / `.value` and listening for `input` / `change` as usual.
+
+| Markup | Shared control |
+|--------|----------------|
+| `input type="date"` / `month` / `time` | Text field (`dd/mm/yyyy`, `mm/yyyy`, `hh:mm`) with a picker; the value stays ISO |
+| `select` | Button + listbox, with search from 9 options. Use `searchSelect()` for type-to-filter fields |
+| `input type="number"` | Stepper buttons |
+| `input type="file"` | "Chọn tệp" picker with drag and drop (skipped for `.hidden` inputs and the import dropzone) |
+| `checkbox` / `radio` | Styled by CSS only |
+
+Width, flex and margin utilities on the element move to the wrapper. Add `data-native` to opt an element out. A standalone page that does not use `layout()` must link the stylesheet itself.
+
+Never call `alert()`, `confirm()` or `prompt()`. Use these, and `await` them:
+
+```js
+await htqlAlert('Đã lưu');
+if (!(await htqlConfirm('Xóa phiếu này?', { danger: true }))) return;
+const ngay = await htqlPrompt('Ngày đến nơi', today, { type: 'date' }); // null when cancelled
+```
+
 ### Buttons
 
 | Helper | Class | Tatem mapping |
